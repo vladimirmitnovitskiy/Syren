@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>YTplayer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="glow" aria-hidden="true"><i></i><i></i></div>
+<nav id="nav">
+  <button data-tab="search"><svg><use href="#i-search"/></svg><span>Поиск</span></button>
+  <button data-tab="wave"><svg><use href="#i-wave"/></svg><span>Волна</span></button>
+  <button data-tab="more"><svg><use href="#i-more-tab"/></svg><span>Прочее</span></button>
+  <button data-tab="favs" class="wide"><svg><use href="#i-heart"/></svg><span>Избранное</span></button>
+  <button data-tab="lists" class="wide"><svg><use href="#i-list"/></svg><span>Плейлисты</span></button>
+  <button data-tab="queue" class="wide"><svg><use href="#i-queue"/></svg><span>Очередь</span></button>
+  <button data-tab="settings" class="wide"><svg><use href="#i-user"/></svg><span>Аккаунт</span></button>
+</nav>
+<main id="view"></main>
+<footer id="bar" hidden>
+  <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Позиция">
+  <button id="open" class="now" aria-label="Открыть плеер">
+    <img id="cover" alt="">
+    <span class="meta"><b id="title"></b><i id="artist"></i></span>
+  </button>
+  <div class="time"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+  <div class="controls">
+    <button id="shuffle" title="Перемешать очередь"><svg><use href="#i-shuffle"/></svg></button>
+    <button id="prev" title="Предыдущий"><svg><use href="#i-prev"/></svg></button>
+    <button id="play" title="Играть или пауза"><svg><use href="#i-play"/></svg></button>
+    <button id="next" title="Следующий"><svg><use href="#i-next"/></svg></button>
+    <button id="repeat" title="Повтор"><svg><use href="#i-repeat"/></svg><sup>1</sup></button>
+  </div>
+  <div class="extra">
+    <button id="dislike" title="Не нравится"><svg><use href="#i-dislike"/></svg></button>
+    <button id="fav" title="В избранное"><svg><use href="#i-heart"/></svg></button>
+    <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Громкость">
+  </div>
+  <button id="close" title="Свернуть"><svg><use href="#i-down"/></svg></button>
+</footer>
+<div id="toast" role="status"></div>
+<dialog id="dialog"></dialog>
+<svg hidden>
+  <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></symbol>
+  <symbol id="i-dislike" viewBox="0 0 24 24"><path d="M12 20S3 14.5 3 8.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 9 1.5C21 14.5 12 20 12 20zM3 3l18 18"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20S3 14.5 3 8.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 9 1.5C21 14.5 12 20 12 20z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6h16M4 12h9M4 18h9M17 12v6l4-3z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5v14"/><path d="M19 5v14L9 12z" fill="currentColor"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 5v14"/><path d="M5 5v14l10-7z" fill="currentColor"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M4 12V8h15M16 5l3 3-3 3M20 12v4H5M8 19l-3-3 3-3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 5v.01M12 12v.01M12 19v.01" stroke-width="3"/></symbol>
+  <symbol id="i-more-tab" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+</svg>
+<script src="wave.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

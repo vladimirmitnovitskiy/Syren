@@ -1,0 +1,199 @@
+package io.ytplayer.music
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import android.webkit.CookieManager
+import androidx.activity.result.ActivityResult
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import app.tauri.annotation.ActivityCallback
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import com.google.common.util.concurrent.ListenableFuture
+
+@InvokeArg
+class Item {
+  var id: String = ""
+  var title: String = ""
+  var artist: String = ""
+  var duration: Int? = null
+  var thumb: String? = null
+  var url: String = ""
+
+  fun toMedia(): MediaItem {
+    val meta = MediaMetadata.Builder().setTitle(title).setArtist(artist)
+    thumb?.let { meta.setArtworkUri(Uri.parse(it)) }
+    return MediaItem.Builder().setMediaId(id).setMediaMetadata(meta.build())
+      .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(Uri.parse(url)).build())
+      .build()
+  }
+}
+
+@InvokeArg
+class QueueArgs {
+  var items: List<Item> = listOf()
+  var index: Int = 0
+  var play: Boolean = false
+}
+
+@InvokeArg
+class JumpArgs { var index: Int = 0 }
+
+@InvokeArg
+class SeekArgs { var pos: Long = 0 }
+
+@InvokeArg
+class RepeatArgs { var mode: String = "off" }
+
+@TauriPlugin
+class NativePlugin(private val activity: Activity) : Plugin(activity) {
+  private var future: ListenableFuture<MediaController>? = null
+  private var errors = 0
+
+  /** Выполняет действие на главном потоке, когда связь с сервисом готова. */
+  private fun withPlayer(invoke: Invoke, action: (MediaController) -> JSObject?) {
+    activity.runOnUiThread {
+      val f = future ?: connect().also { future = it }
+      f.addListener({
+        try {
+          invoke.resolve(action(f.get()) ?: JSObject())
+        } catch (e: Exception) {
+          invoke.reject("Плеер не отвечает: ${e.message}")
+        }
+      }, ContextCompat.getMainExecutor(activity))
+    }
+  }
+
+  private fun connect(): ListenableFuture<MediaController> {
+    val token = SessionToken(activity, ComponentName(activity, PlaybackService::class.java))
+    val f = MediaController.Builder(activity.applicationContext, token)
+      .setListener(object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) { future = null }
+      }).buildAsync()
+    f.addListener({
+      try {
+        f.get().addListener(object : Player.Listener {
+          override fun onPlayerError(error: PlaybackException) { errors++ }
+        })
+      } catch (_: Exception) { future = null }
+    }, ContextCompat.getMainExecutor(activity))
+    return f
+  }
+
+  @Command
+  fun load(invoke: Invoke) {
+    val a = invoke.parseArgs(QueueArgs::class.java)
+    withPlayer(invoke) { p ->
+      p.setMediaItems(a.items.map { it.toMedia() }, a.index, 0)
+      p.playWhenReady = a.play
+      if (a.play) p.prepare()
+      null
+    }
+  }
+
+  /** Меняет очередь вокруг текущего трека, не прерывая его. */
+  @Command
+  fun sync(invoke: Invoke) {
+    val a = invoke.parseArgs(QueueArgs::class.java)
+    withPlayer(invoke) { p ->
+      val id = p.currentMediaItem?.mediaId
+      val at = if (a.items.getOrNull(a.index)?.id == id) a.index else a.items.indexOfFirst { it.id == id }
+      if (at >= 0) {
+        val media = a.items.map { it.toMedia() }
+        p.removeMediaItems(p.currentMediaItemIndex + 1, p.mediaItemCount)
+        p.removeMediaItems(0, p.currentMediaItemIndex)
+        p.addMediaItems(1, media.drop(at + 1))
+        p.addMediaItems(0, media.take(at))
+      }
+      null
+    }
+  }
+
+  @Command
+  fun jump(invoke: Invoke) {
+    val a = invoke.parseArgs(JumpArgs::class.java)
+    withPlayer(invoke) { p ->
+      if (a.index in 0 until p.mediaItemCount) {
+        p.seekTo(a.index, 0)
+        p.prepare()
+        p.play()
+      }
+      null
+    }
+  }
+
+  @Command
+  fun toggle(invoke: Invoke) = withPlayer(invoke) { p ->
+    if (p.playWhenReady && p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED) {
+      p.pause()
+    } else {
+      if (p.playbackState == Player.STATE_ENDED) p.seekToDefaultPosition()
+      p.prepare()
+      p.play()
+    }
+    null
+  }
+
+  @Command
+  fun seek(invoke: Invoke) {
+    val a = invoke.parseArgs(SeekArgs::class.java)
+    withPlayer(invoke) { p -> p.seekTo(a.pos); null }
+  }
+
+  @Command
+  fun repeat(invoke: Invoke) {
+    val a = invoke.parseArgs(RepeatArgs::class.java)
+    withPlayer(invoke) { p ->
+      p.repeatMode = when (a.mode) {
+        "one" -> Player.REPEAT_MODE_ONE
+        "all" -> Player.REPEAT_MODE_ALL
+        else -> Player.REPEAT_MODE_OFF
+      }
+      null
+    }
+  }
+
+  @Command
+  fun state(invoke: Invoke) = withPlayer(invoke) { p ->
+    JSObject().apply {
+      put("count", p.mediaItemCount)
+      put("index", p.currentMediaItemIndex)
+      put("id", p.currentMediaItem?.mediaId ?: "")
+      put("playing", p.playWhenReady && p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED)
+      put("waiting", p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
+      put("pos", p.currentPosition)
+      put("dur", maxOf(p.duration, 0L))
+      put("errors", errors)
+    }
+  }
+
+  @Command
+  fun login(invoke: Invoke) {
+    startActivityForResult(invoke, Intent(activity, LoginActivity::class.java), "loginDone")
+  }
+
+  @ActivityCallback
+  fun loginDone(invoke: Invoke, result: ActivityResult) {
+    val out = JSObject()
+    result.data?.getStringExtra("cookies")?.let { out.put("cookies", it) }
+    invoke.resolve(out)
+  }
+
+  @Command
+  fun logout(invoke: Invoke) {
+    activity.runOnUiThread {
+      CookieManager.getInstance().removeAllCookies { invoke.resolve() }
+    }
+  }
+}
