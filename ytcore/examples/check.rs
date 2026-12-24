@@ -3,7 +3,10 @@ use std::time::Instant;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let yt = ytcore::YtClient::new(std::env::temp_dir().join("ytcore-check"))?;
+    let yt = {
+        let d = std::env::temp_dir().join("ytcore-check");
+        ytcore::YtClient::new(d.clone(), d.join("music"), d.join("downloads.json"))?
+    };
     for videos in [false, true] {
         let r = yt.search("daft punk get lucky", videos).await?;
         println!("поиск videos={videos}: {} шт.", r.len());

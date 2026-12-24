@@ -1,5 +1,5 @@
 //! Поиск и «похожие треки» через YouTube Music.
-use crate::{valid_video_id, Track, YtClient};
+use crate::{browse::linked_artists, valid_video_id, Track, YtClient};
 use anyhow::Result;
 use serde_json::{json, Value};
 
@@ -10,7 +10,7 @@ const SONGS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
 const VIDEOS: &str = "EgWKAQIQAWoKEAkQChAFEAMQBA==";
 
 impl YtClient {
-    async fn music(&self, endpoint: &str, mut body: Value) -> Result<Value> {
+    pub(crate) async fn music(&self, endpoint: &str, mut body: Value) -> Result<Value> {
         body["context"] = json!({ "client": {
             "clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": "ru",
         }});
@@ -83,11 +83,11 @@ pub(crate) fn duration(s: &str) -> Option<u32> {
 }
 
 /// Части строки «Исполнитель • Альбом • 4:08».
-fn split_line(parts: &[&str]) -> Vec<String> {
+pub(crate) fn split_line(parts: &[&str]) -> Vec<String> {
     parts.concat().split('•').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()
 }
 
-fn thumb(v: &Value) -> Option<String> {
+pub(crate) fn thumb(v: &Value) -> Option<String> {
     let mut found = vec![];
     collect(v, "thumbnails", &mut found);
     let url = found.first()?.as_array()?.last()?["url"].as_str()?;
@@ -104,17 +104,22 @@ fn explicit(badges: &Value) -> bool {
     icons.iter().any(|i| *i == "MUSIC_EXPLICIT_BADGE")
 }
 
-fn search_item(v: &Value) -> Option<Track> {
-    let id = v["playlistItemData"]["videoId"].as_str()?;
+pub(crate) fn search_item(v: &Value) -> Option<Track> {
     let col = |i: usize| &v["flexColumns"][i]["musicResponsiveListItemFlexColumnRenderer"]["text"];
+    let id = v["playlistItemData"]["videoId"]
+        .as_str()
+        .or_else(|| col(0)["runs"][0]["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str())?;
     let line = split_line(&runs(col(1)));
+    // В альбомах длительность стоит отдельной колонкой.
+    let fixed = &v["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]["text"];
     Some(Track {
         id: valid_video_id(id).then(|| id.to_owned())?,
         title: runs(col(0)).concat(),
         artist: line.first().cloned().unwrap_or_default(),
-        duration: line.iter().rev().find_map(|s| duration(s)),
+        duration: line.iter().rev().find_map(|s| duration(s)).or_else(|| duration(&runs(fixed).concat())),
         thumb: thumb(&v["thumbnail"]),
         explicit: explicit(&v["badges"]),
+        artists: linked_artists(col(1)),
     })
 }
 
@@ -127,6 +132,7 @@ fn panel_item(v: &Value) -> Option<Track> {
         duration: runs(&v["lengthText"]).first().and_then(|s| duration(s)),
         thumb: thumb(&v["thumbnail"]),
         explicit: explicit(&v["badges"]),
+        artists: linked_artists(&v["longBylineText"]),
     })
 }
 

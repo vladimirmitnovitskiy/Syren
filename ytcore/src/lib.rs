@@ -1,4 +1,6 @@
 //! Ядро плеера: поиск, получение аудиопотока и локальный сервер для него.
+mod browse;
+mod downloads;
 mod music;
 mod player;
 mod reupload;
@@ -18,10 +20,11 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+pub use browse::{Artist, Card, Page};
 pub use reupload::Version;
 pub use server::StreamServer;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Track {
     pub id: String,
     pub title: String,
@@ -33,6 +36,9 @@ pub struct Track {
     /// Пометка «E»: версия без цензуры.
     #[serde(default)]
     pub explicit: bool,
+    /// Исполнители, у которых есть своя страница.
+    #[serde(default)]
+    pub artists: Vec<Artist>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +54,7 @@ pub struct YtClient {
     http: reqwest::Client,
     cookies: RwLock<Option<String>>,
     cache_dir: PathBuf,
+    downloads: downloads::Downloads,
     session: Mutex<Option<Arc<player::Session>>>,
     streams: Mutex<HashMap<String, AudioStream>>,
     uncensored: AtomicBool,
@@ -62,7 +69,8 @@ pub struct YtClient {
 }
 
 impl YtClient {
-    pub fn new(cache_dir: PathBuf) -> Result<Arc<Self>> {
+    /// `music_dir` — куда скачивать треки, `index` — файл со списком скачанного.
+    pub fn new(cache_dir: PathBuf, music_dir: PathBuf, index: PathBuf) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&cache_dir)?;
         let swaps = std::fs::read(cache_dir.join("versions-2.json"))
             .ok()
@@ -75,6 +83,7 @@ impl YtClient {
                 .build()?,
             cookies: RwLock::new(None),
             cache_dir,
+            downloads: downloads::Downloads::open(music_dir, index),
             session: Mutex::new(None),
             streams: Mutex::new(HashMap::new()),
             uncensored: AtomicBool::new(true),

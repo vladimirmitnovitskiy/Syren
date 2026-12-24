@@ -1,7 +1,10 @@
 //! `cargo run -p ytcore --example uncensored -- "запрос"`: чем заменятся первый найденный трек.
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let yt = ytcore::YtClient::new(std::env::temp_dir().join("ytcore-check"))?;
+    let yt = {
+        let d = std::env::temp_dir().join("ytcore-check");
+        ytcore::YtClient::new(d.clone(), d.join("music"), d.join("downloads.json"))?
+    };
     for q in std::env::args().skip(1) {
         println!("== {q}");
         for t in yt.search(&q, false).await?.iter().take(1) {

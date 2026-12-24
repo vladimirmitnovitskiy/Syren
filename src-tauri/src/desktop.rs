@@ -47,3 +47,7 @@ pub async fn logout(app: &AppHandle) -> Res<()> {
 pub async fn native(_: &AppHandle, _: &str, _: Value) -> Res<Value> {
     Err("доступно только на Android".into())
 }
+
+pub async fn export(_: &AppHandle, _: &std::path::Path) -> Res<()> {
+    Err("на ПК файлы уже лежат в папке «Музыка»".into())
+}

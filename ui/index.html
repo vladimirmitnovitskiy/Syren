@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>YTplayer</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -14,10 +14,11 @@
   <button data-tab="more"><svg><use href="#i-more-tab"/></svg><span>Прочее</span></button>
   <button data-tab="favs" class="wide"><svg><use href="#i-heart"/></svg><span>Избранное</span></button>
   <button data-tab="lists" class="wide"><svg><use href="#i-list"/></svg><span>Плейлисты</span></button>
+  <button data-tab="saved" class="wide"><svg><use href="#i-download"/></svg><span>Скачанное</span></button>
   <button data-tab="queue" class="wide"><svg><use href="#i-queue"/></svg><span>Очередь</span></button>
   <button data-tab="settings" class="wide"><svg><use href="#i-user"/></svg><span>Аккаунт</span></button>
 </nav>
-<main id="view"></main>
+<div id="stage"><main id="view"></main></div>
 <footer id="bar" hidden>
   <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Позиция">
   <button id="open" class="now" aria-label="Открыть плеер">
@@ -34,10 +35,12 @@
   </div>
   <div class="extra">
     <button id="dislike" title="Не нравится"><svg><use href="#i-dislike"/></svg></button>
+    <button id="download" title="Скачать"><svg><use href="#i-download"/></svg></button>
     <button id="fav" title="В избранное"><svg><use href="#i-heart"/></svg></button>
     <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Громкость">
   </div>
   <button id="close" title="Свернуть"><svg><use href="#i-down"/></svg></button>
+  <section id="upnext" aria-label="Очередь"><div id="next-list"></div></section>
 </footer>
 <div id="toast" role="status"></div>
 <dialog id="dialog"></dialog>
@@ -58,6 +61,8 @@
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M12 5v.01M12 12v.01M12 19v.01" stroke-width="3"/></symbol>
   <symbol id="i-more-tab" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-forward" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
 </svg>
 <script src="wave.js"></script>

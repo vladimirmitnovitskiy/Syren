@@ -62,6 +62,46 @@ fn parse_range(h: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, ()> {
     Ok(Some((start, end)))
 }
 
+/// Отдаёт скачанный файл: интернет для него не нужен.
+async fn local(file: &std::path::Path, method: &Method, headers: &HeaderMap) -> std::io::Result<Response<Body>> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut f = tokio::fs::File::open(file).await?;
+    let size = f.metadata().await?.len();
+    let range = headers.get(header::RANGE).and_then(|h| h.to_str().ok());
+    let Ok(range) = parse_range(range, size) else {
+        return Ok(fail(StatusCode::RANGE_NOT_SATISFIABLE, String::new()));
+    };
+    let (start, end) = range.unwrap_or((0, size.saturating_sub(1)));
+    let webm = file.extension().is_some_and(|e| e == "webm");
+    let mut resp = Response::builder()
+        .header(header::CONTENT_TYPE, if webm { "audio/webm" } else { "audio/mp4" })
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, if size == 0 { 0 } else { end - start + 1 });
+    if range.is_some() {
+        resp = resp
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
+    }
+    if *method == Method::HEAD || size == 0 {
+        return Ok(resp.body(Body::empty()).unwrap());
+    }
+    f.seek(std::io::SeekFrom::Start(start)).await?;
+    let mut left = end - start + 1;
+    let body = async_stream::try_stream! {
+        let mut buf = vec![0u8; 64 * 1024];
+        while left > 0 {
+            let want = buf.len().min(left as usize);
+            let n = f.read(&mut buf[..want]).await?;
+            if n == 0 { break; }
+            left -= n as u64;
+            yield bytes::Bytes::copy_from_slice(&buf[..n]);
+        }
+    };
+    let body: std::pin::Pin<Box<dyn futures_core::Stream<Item = std::io::Result<bytes::Bytes>> + Send>> = Box::pin(body);
+    Ok(resp.body(Body::from_stream(body)).unwrap())
+}
+
 async fn stream(
     State(app): State<App>,
     Path((key, id)): Path<(String, String)>,
@@ -70,6 +110,9 @@ async fn stream(
 ) -> Response<Body> {
     if *key != *app.key {
         return fail(StatusCode::NOT_FOUND, String::new());
+    }
+    if let Some(file) = app.yt.downloaded_file(&id) {
+        return local(&file, &method, &headers).await.unwrap_or_else(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
     }
     let mut audio = match app.yt.audio(&id, false).await {
         Ok(a) => a,
@@ -148,7 +191,7 @@ async fn stream(
 }
 
 impl YtClient {
-    async fn chunk(&self, a: &AudioStream, start: u64, end: u64) -> Result<reqwest::Response> {
+    pub(crate) async fn chunk(&self, a: &AudioStream, start: u64, end: u64) -> Result<reqwest::Response> {
         let end = end.min(start + CHUNK - 1);
         Ok(self
             .http
@@ -172,5 +215,32 @@ mod tests {
         assert_eq!(parse_range(Some("bytes=10-500"), 100), Ok(Some((10, 99))));
         assert_eq!(parse_range(Some("bytes=-10"), 100), Ok(Some((90, 99))));
         assert_eq!(parse_range(Some("bytes=100-"), 100), Err(()));
+    }
+
+    /// Скачанный трек отдаётся с диска, целиком и частями, без обращения к YouTube.
+    #[tokio::test]
+    async fn serves_downloaded_file() {
+        let d = std::env::temp_dir().join(format!("ytcore-srv-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let data: Vec<u8> = (0..200_000u32).map(|i| i as u8).collect();
+        std::fs::write(d.join("a.m4a"), &data).unwrap();
+        let track = serde_json::json!({ "id": "aaaaaaaaaaa", "title": "t", "artist": "a" });
+        let index = serde_json::json!({ "aaaaaaaaaaa": { "track": track, "file": d.join("a.m4a"), "at": 1 } });
+        std::fs::write(d.join("i.json"), index.to_string()).unwrap();
+        let yt = crate::YtClient::new(d.join("cache"), d.clone(), d.join("i.json")).unwrap();
+        assert_eq!(yt.downloaded().len(), 1);
+        let base = super::StreamServer::start(yt.clone()).await.unwrap().base;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("{base}aaaaaaaaaaa");
+        let full = http.get(&url).send().await.unwrap();
+        assert_eq!((full.status().as_u16(), full.headers()["content-type"].to_str().unwrap()), (200, "audio/mp4"));
+        assert_eq!(full.bytes().await.unwrap(), data);
+        let part = http.get(&url).header("Range", "bytes=100000-150000").send().await.unwrap();
+        assert_eq!(part.status(), 206);
+        assert_eq!(part.bytes().await.unwrap(), data[100000..=150000]);
+        assert_eq!(http.get(&url).header("Range", "bytes=200000-").send().await.unwrap().status(), 416);
+        yt.remove_download("aaaaaaaaaaa").unwrap();
+        assert!(!d.join("a.m4a").exists() && yt.downloaded().is_empty());
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

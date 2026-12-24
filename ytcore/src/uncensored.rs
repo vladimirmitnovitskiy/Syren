@@ -72,8 +72,9 @@ impl YtClient {
     async fn track(&self, id: &str) -> Option<Track> {
         let known = self.known.lock().unwrap().get(id).cloned();
         match known {
-            Some(t) => Some(t),
-            None => self.radio(id).await.ok()?.into_iter().find(|t| t.id == id),
+            // Без длительности перезалив не с чем сравнить.
+            Some(t) if t.duration.is_some() => Some(t),
+            _ => self.radio(id).await.ok()?.into_iter().find(|t| t.id == id),
         }
     }
 
@@ -116,7 +117,7 @@ mod tests {
     use super::*;
 
     fn t(id: &str, artist: &str, title: &str, duration: u32, explicit: bool) -> Track {
-        Track { id: id.into(), title: title.into(), artist: artist.into(), duration: Some(duration), thumb: None, explicit }
+        Track { id: id.into(), title: title.into(), artist: artist.into(), duration: Some(duration), explicit, ..Default::default() }
     }
 
     #[test]

@@ -3,7 +3,7 @@ const invoke = window.__TAURI__.core.invoke;
 const $ = (s) => document.querySelector(s);
 
 const S = {
-  tab: "wave", query: "", videos: false, results: [], busy: false, list: null, loggedIn: false,
+  tab: "wave", query: "", results: [], artists: [], find: "songs", busy: false, list: null, pages: [], saved: [], loggedIn: false,
   queue: [], index: -1, repeat: "off", radio: true, volume: 1, favs: [], lists: [],
   // Волна: включена ли, режим, с чего начали; что слушали; что скрыли.
   wave: { on: false, mode: "mix", start: [] }, stats: {}, banned: { tracks: [], artists: [] }, uncensored: true,
@@ -11,7 +11,7 @@ const S = {
   versions: {},
 };
 let play = { playing: false, waiting: false, pos: 0, dur: 0 };
-let engine, base, seeking = false;
+let engine, base, seeking = false, isAndroid = false;
 
 // ---------- мелочи ----------
 function el(tag, props = {}, ...kids) {
@@ -74,6 +74,8 @@ function openPlayer() {
   const bar = $("#bar");
   if (bar.classList.contains("full")) return;
   bar.classList.add("full");
+  bar.scrollTop = 0;
+  drawNext();
   animate(bar, [{ transform: "translateY(100%)", opacity: 0.4 }, { transform: "none", opacity: 1 }], 420);
   animate($("#cover"), [{ transform: "scale(.8)" }, { transform: "none" }], 520);
 }
@@ -202,7 +204,8 @@ function changed() {
   settle(true);
   save();
   drawBar();
-  if (S.tab !== "settings") mark();
+  mark();
+  drawNext();
   extend();
 }
 /** Сколько трека на самом деле прозвучало: перемотка вперёд не считается. */
@@ -311,6 +314,7 @@ async function dislike(t, artist) {
 function queueEdited() {
   engine.sync();
   save();
+  drawNext();
   if (S.tab === "queue") draw();
 }
 function playList(tracks, i, single) {
@@ -324,7 +328,7 @@ function playList(tracks, i, single) {
 
 // ---------- экран ----------
 function go(tab) {
-  S.tab = tab; S.list = null;
+  S.tab = tab; S.list = null; S.pages = [];
   $("#bar").classList.remove("full");
   draw();
 }
@@ -336,13 +340,17 @@ function trackRow(t, i, tracks, opts = {}) {
     el("button", { className: "now", onclick: () => (opts.queue ? (failures = 0, engine.jump(i)) : playList(tracks, i, opts.single)) },
       el("img", { src: t.thumb || "", alt: "", loading: "lazy" }),
       el("span", { className: "meta" }, el("b", { textContent: t.title }), el("i", {}, t.explicit ? el("span", { className: "e", textContent: "E", title: "Без цензуры" }) : null, t.artist)),
-      el("span", { className: "len", textContent: t.duration ? time(t.duration) : "" })),
+      icon("download"), el("span", { className: "len", textContent: t.duration ? time(t.duration) : "" })),
     el("button", { title: "Действия", onclick: () => menu(t, i, opts) }, icon("more")));
   return row;
 }
 function mark() {
-  for (const r of document.querySelectorAll(".track"))
+  const saved = new Set(S.saved.map((t) => t.id));
+  for (const r of document.querySelectorAll(".track[data-id]")) {
+    r.classList.toggle("saved", saved.has(r.dataset.id));
+    r.classList.toggle("saving", saving.has(r.dataset.id));
     r.classList.toggle("on", r.dataset.i != null ? +r.dataset.i === S.index : r.dataset.id === current()?.id);
+  }
 }
 const rows = (tracks, opts) => tracks.map((t, i) => trackRow(t, i, tracks, opts));
 const button = (text, onclick, main) => el("button", { className: "btn" + (main ? " main" : ""), textContent: text, onclick });
@@ -352,19 +360,101 @@ const shuffled = (a) => {
   return a;
 };
 const listButtons = (tracks) => tracks.length
-  ? [button("Слушать", () => playList(tracks, 0), true), button("Перемешать", () => playList(shuffled(tracks), 0))] : [];
+  ? [button("Слушать", () => playList(tracks, 0), true), button("Перемешать", () => playList(shuffled(tracks), 0)),
+    tracks.some((t) => !isSaved(t)) ? button("Скачать все", () => saveTracks(tracks)) : null].filter(Boolean) : [];
+
+// ---------- скачивание ----------
+const saving = new Set();
+const isSaved = (t) => S.saved.some((x) => x.id === t.id);
+let savingNow = false;
+const saveQueue = [];
+/** Качаем по одному треку: на частые запросы YouTube отвечает отказом. */
+async function saveTracks(tracks) {
+  const fresh = tracks.filter((t) => !isSaved(t) && !saving.has(t.id));
+  if (!fresh.length) return;
+  fresh.forEach((t) => saving.add(t.id));
+  saveQueue.push(...fresh);
+  toast(fresh.length > 1 ? `Скачиваю треков: ${fresh.length}` : "Скачиваю…");
+  savedChanged();
+  if (savingNow) return;
+  savingNow = true;
+  let done = 0, failed = 0, folder = "", reason = "";
+  while (saveQueue.length) {
+    const t = saveQueue.shift();
+    try {
+      folder = await invoke("download", { track: t });
+      S.saved.unshift(t); done++;
+    } catch (e) { failed++; reason = String(e); }
+    saving.delete(t.id);
+    savedChanged();
+  }
+  savingNow = false;
+  const where = isAndroid ? "«Прочее» → «Скачанное»" : folder;
+  toast(failed ? `Скачано: ${done}, не вышло: ${failed}. ${reason}` : done > 1 ? `Скачано треков: ${done}. ${where}` : `Скачано. ${where}`);
+}
+function savedChanged() {
+  mark(); drawBar();
+  if (S.tab === "saved" && !S.pages.length) draw();
+}
+async function removeSaved(t) {
+  try { await invoke("remove_download", { id: t.id }); } catch (e) { return toast(String(e)); }
+  S.saved = S.saved.filter((x) => x.id !== t.id);
+  savedChanged(); toast("Файл удалён");
+}
+
+// ---------- исполнители и альбомы ----------
+const pageCache = new Map();
+async function openPage(id, title) {
+  closePlayer();
+  if (S.pages.at(-1)?.id === id) return;
+  const p = { id, title, data: pageCache.get(id) };
+  S.pages.push(p); draw();
+  if (p.data) return;
+  try {
+    p.data = await invoke("browse", { id });
+    if (pageCache.size > 40) pageCache.clear();
+    pageCache.set(id, p.data);
+  } catch (e) { p.error = String(e); }
+  if (S.pages.at(-1) === p) { draw(); appear($("#view")); }
+}
+async function openArtist(t) {
+  const list = t.artists || [];
+  if (list.length === 1) return openPage(list[0].id, list[0].name);
+  if (list.length > 1) return choose("Исполнитель", list.map((a) => [a.name, () => openPage(a.id, a.name)]));
+  // У старых записей ссылки нет: ищем исполнителя по имени.
+  try {
+    const [a] = await invoke("search_artists", { query: Wave.artistKey(t) || t.artist });
+    a ? openPage(a.id, a.title) : toast("Исполнитель не найден");
+  } catch (e) { toast(String(e)); }
+}
+const tile = (c) => el("button", { className: "tile" + (c.round ? " round" : ""), onclick: () => openPage(c.id, c.title) },
+  el("img", { src: c.thumb || "", alt: "", loading: "lazy" }), el("b", { textContent: c.title }), el("i", { textContent: c.subtitle }));
+function pageView(p) {
+  const d = p.data;
+  if (!d) return [el("h1", { textContent: p.title }), el("p", { textContent: p.error || "Загружаю…" }),
+    p.error ? button("Повторить", () => { S.pages.pop(); openPage(p.id, p.title); }) : null].filter(Boolean);
+  const out = [el("div", { className: "hero" + (d.round ? " round" : "") },
+    el("img", { src: d.thumb || "", alt: "" }), el("h1", { textContent: d.title || p.title }), el("p", { textContent: d.subtitle }),
+    d.artists.length ? el("div", { className: "row" }, ...d.artists.map((a) => el("button", { className: "chip", textContent: a.name, onclick: () => openPage(a.id, a.name) }))) : null),
+    el("div", { className: "row" }, ...listButtons(d.tracks)), ...rows(d.tracks, {})];
+  if (d.all) out.push(button("Все треки", () => openPage(d.all, d.title)));
+  for (const s of d.sections) out.push(el("h2", { textContent: s.title }), el("div", { className: "tiles" }, ...s.cards.map(tile)));
+  return out;
+}
 
 /** Разделы вкладки «Прочее». */
 const MORE = {
   favs: ["Избранное", "heart", () => `Треков: ${S.favs.length}`],
   lists: ["Плейлисты", "list", () => `Плейлистов: ${S.lists.length}`],
+  saved: ["Скачанное", "download", () => `Треков: ${S.saved.length}`],
   queue: ["Очередь", "queue", () => `Треков: ${S.queue.length}`],
   settings: ["Аккаунт", "user", () => (S.loggedIn ? "Вход выполнен" : "Войти в YouTube")],
 };
-/** Шаг назад: раздел → «Прочее» → «Волна». С «Волны» возвращает false, и на Android приложение сворачивается. */
+/** Шаг назад: страница исполнителя → раздел → «Прочее» → «Волна». С «Волны» возвращает false, и на Android приложение сворачивается. */
 function goBack() {
   if (dialog.open) dialog.close();
   else if ($("#bar").classList.contains("full")) closePlayer();
+  else if (S.pages.length) { S.pages.pop(); draw(); }
   else if (S.list) { S.list = null; draw(); }
   else if (MORE[S.tab]) go("more");
   else if (S.tab !== "wave") go("wave");
@@ -373,9 +463,9 @@ function goBack() {
 }
 const views = {
   more() {
-    return [el("h1", { textContent: "Прочее" }), el("div", { className: "cards" },
-      ...Object.entries(MORE).map(([tab, [name, ic, note]]) => el("button", { className: "card", onclick: () => go(tab) },
-        icon(ic), el("b", { textContent: name }), el("i", { textContent: note() }))))];
+    return [el("h1", { textContent: "Прочее" }), el("div", { className: "lines" },
+      ...Object.entries(MORE).map(([tab, [name, ic, note]]) => el("button", { className: "line", onclick: () => go(tab) },
+        icon(ic), el("b", { textContent: name }), el("i", { textContent: note() }), icon("forward"))))];
   },
   wave() {
     const on = S.wave.on && current(), modes = [["mix", "Разное"], ["known", "Любимое"], ["new", "Незнакомое"]];
@@ -411,16 +501,20 @@ const views = {
   },
   search() {
     const input = el("input", { className: "field", type: "search", placeholder: "Трек, исполнитель, альбом", value: S.query, enterKeyHint: "search" });
-    const chip = (name, videos) => el("button", {
-      type: "button", className: "chip" + (S.videos === videos ? " on" : ""), textContent: name,
-      onclick: () => { S.videos = videos; S.query = input.value; S.query.trim() ? find() : draw(); },
+    const chip = (name, kind) => el("button", {
+      type: "button", className: "chip" + (S.find === kind ? " on" : ""), textContent: name,
+      onclick: () => { S.find = kind; S.query = input.value; S.query.trim() ? find() : draw(); },
     });
+    const found = S.find === "artists" ? S.artists.map((c) => el("div", { className: "track" },
+      el("button", { className: "now round", onclick: () => openPage(c.id, c.title) }, el("img", { src: c.thumb || "", alt: "", loading: "lazy" }),
+        el("span", { className: "meta" }, el("b", { textContent: c.title }), el("i", { textContent: c.subtitle })), icon("forward"))))
+      : rows(S.results, { single: true });
     return [
       el("form", { className: "row", onsubmit: (e) => { e.preventDefault(); S.query = input.value; input.blur(); find(); } },
         input, el("button", { className: "btn main", textContent: "Найти" })),
-      el("div", { className: "row" }, chip("Песни", false), chip("Видео", true)),
+      el("div", { className: "row" }, chip("Песни", "songs"), chip("Видео", "videos"), chip("Исполнители", "artists")),
       ...(S.busy ? [el("p", { textContent: "Ищу…" })]
-        : S.results.length ? rows(S.results, { single: true })
+        : found.length ? found
         : [el("p", { textContent: S.searched ? "Ничего не нашлось. Попробуйте другой запрос или вкладку «Видео»." : "Введите название, чтобы найти музыку." })]),
     ];
   },
@@ -443,6 +537,11 @@ const views = {
         el("button", { className: "now", onclick: () => { S.list = l.id; draw(); } },
           el("img", { src: l.tracks[0]?.thumb || "", alt: "" }),
           el("span", { className: "meta" }, el("b", { textContent: l.name }), el("i", { textContent: `Треков: ${l.tracks.length}` })))))];
+  },
+  saved() {
+    return [el("h1", { textContent: "Скачанное" }), el("div", { className: "row" }, ...listButtons(S.saved)),
+      saving.size ? el("p", { textContent: `Скачивается треков: ${saving.size}` }) : null,
+      ...(S.saved.length ? rows(S.saved, {}) : [el("p", { textContent: "Нажмите на стрелку в плеере или «Скачать» в меню трека. Скачанное играет без интернета." })])].filter(Boolean);
   },
   queue() {
     return [el("h1", { textContent: "Очередь" }),
@@ -488,13 +587,14 @@ const views = {
 };
 function draw() {
   for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.tab === S.tab || (b.dataset.tab === "more" && S.tab in MORE));
-  const v = $("#view"), key = S.tab + S.list, top = v.dataset.key === key ? v.scrollTop : 0;
-  v.replaceChildren(...views[S.tab]());
-  if (S.tab in MORE) v.prepend(el("button", { className: "back" + (S.list ? " always" : ""), title: "Назад", onclick: goBack }, icon("back")));
-  document.body.classList.toggle("on-wave", S.tab === "wave");
+  const page = S.pages.at(-1);
+  const v = $("#view"), key = [S.tab, S.list, ...S.pages.map((p) => p.id)].join(), top = v.dataset.key === key ? v.scrollTop : 0;
+  v.replaceChildren(...(page ? pageView(page) : views[S.tab]()));
+  if (page || S.tab in MORE) v.prepend(el("button", { className: "back" + (S.list || page ? " always" : ""), title: "Назад", onclick: goBack }, icon("back")));
+  document.body.classList.toggle("on-wave", S.tab === "wave" && !page);
   if (v.dataset.key !== key) {
     // Едем в ту сторону, где на панели лежит новая вкладка.
-    const depth = S.list ? 4 : S.tab in MORE ? 3 : ["search", "wave", "more"].indexOf(S.tab);
+    const depth = page ? 4 + S.pages.length : S.list ? 4 : S.tab in MORE ? 3 : ["search", "wave", "more"].indexOf(S.tab);
     const side = depth < +v.dataset.depth ? -1 : 1;
     v.dataset.depth = depth;
     animate(v, [{ opacity: 0, transform: `translateX(${36 * side}px)` }, { opacity: 1, transform: "none" }], 340);
@@ -506,20 +606,23 @@ function draw() {
 /** Строки и карточки появляются по очереди. */
 function appear(v) {
   if (calm.matches) return;
-  [...v.querySelectorAll(".track, .card")].slice(0, 14).forEach((e, i) =>
-    e.animate([{ opacity: 0, transform: "translateY(18px)" }, { opacity: 1, transform: "none" }],
-      { duration: 380, delay: i * 28, easing: EASE, fill: "backwards" }));
+  [...v.querySelectorAll(".track, .line, .tile")].slice(0, 14).forEach((e, i) =>
+    e.animate([{ opacity: 0, transform: "translateY(10px)" }, { opacity: 1, transform: "none" }],
+      { duration: 320, delay: i * 28, easing: EASE, fill: "backwards" }));
 }
 let searchNo = 0;
 async function find() {
   const no = ++searchNo, query = S.query.trim();
   if (!query) return;
   S.busy = true; draw();
-  let results = [];
-  try { results = await invoke("search", { query, videos: S.videos }); } catch (e) { toast(String(e)); }
+  const kind = S.find;
+  let found = [];
+  try {
+    found = kind === "artists" ? await invoke("search_artists", { query }) : await invoke("search", { query, videos: kind === "videos" });
+  } catch (e) { toast(String(e)); }
   if (no !== searchNo) return;
-  Object.assign(S, { busy: false, searched: true, results });
-  if (S.tab === "search") { draw(); appear($("#view")); }
+  Object.assign(S, { busy: false, searched: true, [kind === "artists" ? "artists" : "results"]: found });
+  if (S.tab === "search" && !S.pages.length) { draw(); appear($("#view")); }
 }
 
 // ---------- диалоги ----------
@@ -570,6 +673,12 @@ async function pickVersion(t) {
     if (version) S.versions[t.id] = version; else delete S.versions[t.id];
     save();
     try { await invoke("choose_version", { id: t.id, version }); } catch (e) { return toast(String(e)); }
+    // Скачана прежняя версия: заменяем файл новой.
+    if (isSaved(t)) {
+      try { await invoke("remove_download", { id: t.id }); } catch (e) { return toast(String(e)); }
+      S.saved = S.saved.filter((x) => x.id !== t.id);
+      saveTracks([t]);
+    }
     if (current()?.id === t.id) { engine.load(true); checkSwap(); } else toast("Версия запомнена");
   };
   choose(found.length ? "Другая версия" : "Других версий не нашлось", [
@@ -583,6 +692,11 @@ function menu(t, i, { queue, list }) {
   choose(t.title, [
     !queue && ["Играть следующим", () => enqueue(t, true)],
     !queue && ["В конец очереди", () => enqueue(t, false)],
+    ["Открыть исполнителя", () => openArtist(t)],
+    saving.has(t.id) ? null : isSaved(t) ? ["Удалить скачанный файл", () => removeSaved(t)] : ["Скачать", () => saveTracks([t])],
+    isAndroid && isSaved(t) && ["Сохранить копию в папку «Музыка»", async () => {
+      try { await invoke("export", { id: t.id }); toast("Сохранено в «Музыка/YTplayer»"); } catch (e) { toast(String(e)); }
+    }],
     ["Другая версия", () => pickVersion(t)],
     ["Включить похожее", async () => {
       try { const r = await invoke("radio", { id: t.id }); r.length ? playList(r, 0) : toast("Похожих треков нет"); } catch (e) { toast(String(e)); }
@@ -632,6 +746,7 @@ function drawBar() {
   $("#play").classList.toggle("wait", play.waiting);
   $("#fav").classList.toggle("on", isFav(t));
   $("#dislike").classList.toggle("on", isBanned(t));
+  $("#download").className = saving.has(t.id) ? "busy" : isSaved(t) ? "on" : "";
   if (S.tab === "wave" && S.wave.on && $("#wave")) {
     $("#wave").className = play.playing ? "live" : "";
     $("#wave-play use").setAttribute("href", play.playing ? "#i-pause" : "#i-play");
@@ -666,7 +781,31 @@ $("#repeat").onclick = () => {
   toast({ off: "Повтор выключен", all: "Повтор очереди", one: "Повтор трека" }[S.repeat]);
 };
 $("#volume").oninput = (e) => { S.volume = +e.target.value; fill(e.target); if (engine.a) engine.a.volume = S.volume; save(); };
-$("#open").onclick = () => { if (matchMedia("(max-width: 720px)").matches) openPlayer(); };
+$("#open").onclick = (e) => {
+  if (!$("#bar").classList.contains("full")) openPlayer();
+  else if (e.target.id === "artist") openArtist(current());
+};
+$("#download").onclick = () => {
+  const t = current();
+  if (saving.has(t.id)) return;
+  isSaved(t) ? choose("Трек скачан", [["Удалить файл", () => removeSaved(t)], ["Оставить", () => {}]]) : saveTracks([t]);
+};
+/** Вся очередь в развёрнутом плеере: сыгранное, текущий трек и следующие. */
+let shownIndex = -1;
+function drawNext() {
+  if (!$("#bar").classList.contains("full")) { shownIndex = -1; return; }
+  const list = $("#next-list"), top = list.scrollTop;
+  // Очень длинную очередь показываем частью вокруг текущего трека.
+  const from = Math.max(0, S.index - 100);
+  list.replaceChildren(...S.queue.slice(from, S.index + 200).map((t, k) => trackRow(t, from + k, S.queue, { queue: true })));
+  mark();
+  list.scrollTop = top;
+  if (shownIndex === S.index) return;
+  // Сменился трек: подводим список к нему, оставляя на виду предыдущий.
+  const row = list.children[S.index - from], to = row ? row.offsetTop - row.offsetHeight : 0;
+  list.scrollTo({ top: to, behavior: shownIndex < 0 || calm.matches ? "instant" : "smooth" });
+  shownIndex = S.index;
+}
 $("#close").onclick = closePlayer;
 for (const b of document.querySelectorAll("#nav button")) b.onclick = () => go(b.dataset.tab);
 document.addEventListener("keydown", (e) => {
@@ -683,7 +822,8 @@ function warmUp() {
 
 (async () => {
   const r = await invoke("init");
-  base = r.base; S.loggedIn = r.loggedIn;
+  base = r.base; S.loggedIn = r.loggedIn; isAndroid = r.android;
+  S.saved = await invoke("downloads").catch(() => []);
   Object.assign(S, r.library || {});
   $("#volume").value = S.volume; fill($("#volume"));
   document.body.classList.toggle("android", r.android);

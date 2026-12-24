@@ -14,7 +14,7 @@ use std::sync::Arc;
 use store::Store;
 use tauri::{AppHandle, Manager, State};
 use std::collections::HashMap;
-use ytcore::{StreamServer, Track, Version, YtClient};
+use ytcore::{Card, Page, StreamServer, Track, Version, YtClient};
 
 type Res<T> = Result<T, String>;
 
@@ -51,6 +51,9 @@ async fn radio(app: State<'_, App>, id: String) -> Res<Vec<Track>> {
 /// Заранее находит поток; заодно сообщает настоящую причину, если трек не играет.
 #[tauri::command]
 async fn prepare(app: State<'_, App>, id: String) -> Res<()> {
+    if app.yt.downloaded_file(&id).is_some() {
+        return Ok(());
+    }
     app.yt.audio(&id, false).await.map(|_| ()).map_err(text)
 }
 
@@ -60,6 +63,41 @@ async fn set_uncensored(app: State<'_, App>, on: bool) -> Res<()> {
     app.yt.set_uncensored(on);
     app.yt.forget_streams().await;
     Ok(())
+}
+
+/// Страница исполнителя, альбома или плейлиста.
+#[tauri::command]
+async fn browse(app: State<'_, App>, id: String) -> Res<Page> {
+    app.yt.browse(&id).await.map_err(text)
+}
+
+#[tauri::command]
+async fn search_artists(app: State<'_, App>, query: String) -> Res<Vec<Card>> {
+    app.yt.search_artists(&query).await.map_err(text)
+}
+
+/// Скачивает трек; возвращает папку, в которую он сохранён.
+#[tauri::command]
+async fn download(app: State<'_, App>, track: Track) -> Res<String> {
+    let file = app.yt.download(&track).await.map_err(text)?;
+    Ok(file.parent().map(|p| p.display().to_string()).unwrap_or_default())
+}
+
+#[tauri::command]
+fn downloads(app: State<'_, App>) -> Vec<Track> {
+    app.yt.downloaded()
+}
+
+#[tauri::command]
+fn remove_download(app: State<'_, App>, id: String) -> Res<()> {
+    app.yt.remove_download(&id).map_err(text)
+}
+
+/// Android: копирует скачанный трек в общую папку «Музыка».
+#[tauri::command]
+async fn export(handle: AppHandle, app: State<'_, App>, id: String) -> Res<()> {
+    let file = app.yt.downloaded_file(&id).ok_or("трек не скачан")?;
+    platform::export(&handle, &file).await
 }
 
 /// Другие загрузки той же песни на YouTube.
@@ -114,8 +152,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(platform::plugin())
         .setup(|app| {
-            let store = Store::open(app.path().app_data_dir()?)?;
-            let yt = YtClient::new(app.path().app_cache_dir()?)?;
+            let data = app.path().app_data_dir()?;
+            let store = Store::open(data.clone())?;
+            // На ПК — обычная папка «Музыка», на Android — память приложения.
+            let music = match app.path().audio_dir() {
+                Ok(d) if cfg!(not(target_os = "android")) => d.join("YTplayer"),
+                _ => data.join("downloads"),
+            };
+            let yt = YtClient::new(app.path().app_cache_dir()?, music, data.join("downloads.json"))?;
             let library = store.library();
             yt.set_uncensored(library["uncensored"].as_bool().unwrap_or(true));
             let chosen: HashMap<String, String> =
@@ -131,7 +175,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, save_library, login, logout, native
+            init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, browse,
+            search_artists, download, downloads, remove_download, export, save_library, login, logout, native
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить приложение");

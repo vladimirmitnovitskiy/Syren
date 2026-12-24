@@ -184,7 +184,7 @@ mod tests {
         }
     }
     fn t(artist: &str, title: &str) -> Track {
-        Track { id: "x".into(), title: title.into(), artist: artist.into(), duration: Some(200), thumb: None, explicit: true }
+        Track { id: "x".into(), title: title.into(), artist: artist.into(), duration: Some(200), explicit: true, ..Default::default() }
     }
     fn chosen<'a>(t: &Track, all: &'a [Version]) -> Option<&'a str> {
         pick(t, all).map(|v| v.id.as_str())

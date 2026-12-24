@@ -38,3 +38,8 @@ pub async fn native(app: &AppHandle, command: &str, args: Value) -> Res<Value> {
     }
     call(app, command, args).await
 }
+
+pub async fn export(app: &AppHandle, file: &std::path::Path) -> Res<()> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    call(app, "export", json!({ "path": file.to_string_lossy(), "name": name })).await.map(|_| ())
+}

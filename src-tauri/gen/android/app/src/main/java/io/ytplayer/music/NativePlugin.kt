@@ -2,8 +2,11 @@ package io.ytplayer.music
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import android.webkit.CookieManager
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
@@ -21,6 +24,8 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
+import kotlin.concurrent.thread
 
 @InvokeArg
 class Item {
@@ -52,6 +57,12 @@ class JumpArgs { var index: Int = 0 }
 
 @InvokeArg
 class SeekArgs { var pos: Long = 0 }
+
+@InvokeArg
+class ExportArgs {
+  var path: String = ""
+  var name: String = ""
+}
 
 @InvokeArg
 class RepeatArgs { var mode: String = "off" }
@@ -175,6 +186,33 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
       put("pos", p.currentPosition)
       put("dur", maxOf(p.duration, 0L))
       put("errors", errors)
+    }
+  }
+
+  /** Копирует скачанный трек в общую папку «Музыка/YTplayer». */
+  @Command
+  fun export(invoke: Invoke) {
+    val a = invoke.parseArgs(ExportArgs::class.java)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return invoke.reject("Нужен Android 10 или новее")
+    thread {
+      val resolver = activity.contentResolver
+      var uri: Uri? = null
+      try {
+        val values = ContentValues().apply {
+          put(MediaStore.Audio.Media.DISPLAY_NAME, a.name)
+          put(MediaStore.Audio.Media.MIME_TYPE, if (a.name.endsWith(".webm")) "audio/webm" else "audio/mp4")
+          put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/YTplayer")
+          put(MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        val target = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: error("нет доступа к памяти")
+        uri = target
+        resolver.openOutputStream(target)!!.use { out -> File(a.path).inputStream().use { it.copyTo(out) } }
+        resolver.update(target, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+        invoke.resolve()
+      } catch (e: Exception) {
+        uri?.let { resolver.delete(it, null, null) }
+        invoke.reject("Не удалось сохранить: ${e.message}")
+      }
     }
   }
 
