@@ -4,6 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 key=$HOME/Android/syren-update.key
+version=$(python3 -I -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+# Версия внутри каждого файла должна совпадать с объявленной, иначе плееры будут обновляться бесконечно.
+expect() { [ "$2" = "$version" ] || { echo "$1: внутри версия «$2», а выпускаем $version" >&2; exit 1; }; }
+source scripts/android-env.sh
+aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+expect Android "$("$aapt" dump badging dist/Syren-android.apk | grep -oP "versionName='\K[^']+")"
+expect Fedora "$(rpm -qp --qf '%{VERSION}' dist/Syren-fedora.rpm)"
+cmp dist/Syren-windows-setup.exe "target/x86_64-pc-windows-gnu/release/bundle/nsis/Syren_${version}_x64-setup.exe"
 for f in Syren-android.apk Syren-windows-setup.exe Syren-fedora.rpm; do
   (cd src-tauri && cargo tauri signer sign -f "$key" -p "" "../dist/$f" >/dev/null 2>&1)
 done
