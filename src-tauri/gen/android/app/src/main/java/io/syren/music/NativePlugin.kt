@@ -68,6 +68,9 @@ class ExportArgs {
 }
 
 @InvokeArg
+class FadeArgs { var seconds: Int = 0 }
+
+@InvokeArg
 class UrlArgs { var url: String = "" }
 
 @InvokeArg
@@ -166,6 +169,12 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
   fun seek(invoke: Invoke) {
     val a = invoke.parseArgs(SeekArgs::class.java)
     withPlayer(invoke) { p -> p.seekTo(a.pos); null }
+  }
+
+  @Command
+  fun fade(invoke: Invoke) {
+    Crossfade.fadeMs = invoke.parseArgs(FadeArgs::class.java).seconds.coerceIn(0, 12) * 1000L
+    invoke.resolve()
   }
 
   @Command

@@ -11,6 +11,8 @@ const S = {
   versions: {},
   // Те же данные со временем изменений: по ним сливаются разные устройства.
   sync: null,
+  // Плавный переход между треками, секунд; 0 — выключен.
+  fade: 5,
   // Искать ли новые версии и о какой уже сказали.
   updates: true, toldVersion: "",
 };
@@ -45,8 +47,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (Sync.stamp(S.sync, S) | statsChanged()) syncSoon();
-    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion } = S;
-    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion } })
+    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade } = S;
+    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade } })
       .catch((e) => toast("Не удалось сохранить: " + e));
   }, 400);
 }
@@ -211,21 +213,27 @@ async function closePlayer() {
 }
 
 // ---------- воспроизведение ----------
-/** ПК: играет элемент <audio>, очередь ведём сами. */
+/** ПК: играет элемент <audio>, очередь ведём сами. Второй элемент нужен для плавного перехода. */
 class WebEngine {
   constructor() {
-    const a = (this.a = new Audio());
-    a.volume = S.volume;
-    a.ontimeupdate = a.ondurationchange = a.onplay = a.onpause = a.onplaying = a.onwaiting = a.onseeked = () => this.report();
-    a.onended = () => (S.repeat === "one" ? this.start(true) : this.step(1, true));
-    a.onerror = () => { if (a.getAttribute("src")) failed(); };
+    this.a = this.make();
+    this.old = this.make();
+    this.setVolume();
     const ms = navigator.mediaSession;
     if (ms) {
       const on = (k, f) => { try { ms.setActionHandler(k, f); } catch { /* действие не поддерживается */ } };
-      on("play", () => a.play()); on("pause", () => a.pause());
+      on("play", () => this.a.play()); on("pause", () => { this.endFade(); this.a.pause(); });
       on("nexttrack", () => this.step(1)); on("previoustrack", () => this.step(-1));
       on("seekto", (d) => this.seek(d.seekTime));
     }
+  }
+  make() {
+    const a = new Audio(), mine = (f) => () => { if (a === this.a) f(); };
+    a.ontimeupdate = mine(() => { this.report(); this.nearEnd(); });
+    a.ondurationchange = a.onplay = a.onpause = a.onplaying = a.onwaiting = a.onseeked = mine(() => this.report());
+    a.onended = mine(() => (S.repeat === "one" ? this.start(true) : this.step(1, true)));
+    a.onerror = mine(() => { if (a.getAttribute("src")) failed(); });
+    return a;
   }
   report() {
     const a = this.a;
@@ -235,10 +243,41 @@ class WebEngine {
     };
     drawBar();
   }
-  start(autoplay) {
+  /** Пора ли начинать следующий трек поверх конца этого. */
+  nearEnd() {
+    const a = this.a, left = a.duration - a.currentTime;
+    if (!S.fade || this.fading || a.paused || S.repeat === "one" || !(a.duration > S.fade * 3) || left > S.fade || left < 0.5) return;
+    if (S.index + 1 < S.queue.length || S.repeat === "all") this.step(1, true, left);
+  }
+  /** Прежний трек затихает на втором элементе, новый набирает громкость на первом. */
+  beginFade(sec) {
+    this.endFade();
+    [this.a, this.old] = [this.old, this.a];
+    this.fading = { sec, from: this.old.currentTime, timer: setInterval(() => this.setVolume(), 40) };
+  }
+  endFade() {
+    if (!this.fading) return;
+    clearInterval(this.fading.timer);
+    this.fading = null;
+    this.old.pause(); this.old.removeAttribute("src"); this.old.load();
+    this.setVolume();
+  }
+  setVolume() {
+    const f = this.fading;
+    if (!f) { this.a.volume = S.volume; return; }
+    // Новый трек мог начаться позже из-за загрузки, поэтому его громкость растёт по его же времени.
+    const part = (x) => Math.min(1, Math.max(0, x / f.sec)) * Math.PI / 2;
+    const out = this.old.ended ? f.sec : this.old.currentTime - f.from;
+    this.old.volume = S.volume * Math.max(0, Math.cos(part(out)));
+    this.a.volume = S.volume * Math.sin(part(this.a.currentTime));
+    if (out >= f.sec && this.a.currentTime >= f.sec) this.endFade();
+  }
+  start(autoplay, fade = 0) {
     const t = current();
     if (!t) return;
+    if (fade) this.beginFade(fade); else this.endFade();
     this.a.src = base + t.id;
+    this.setVolume();
     if (autoplay) this.a.play().catch(() => {});
     if (navigator.mediaSession && window.MediaMetadata) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -251,23 +290,25 @@ class WebEngine {
   }
   load(autoplay) { this.start(autoplay); }
   sync() {}
-  jump(i) { S.index = i; this.start(true); }
+  // При выборе трека вручную переход короткий: ждать никто не хочет.
+  jump(i, fade = S.fade && !this.a.paused ? 0.8 : 0) { S.index = i; this.start(true, fade); }
   toggle() {
     if (!this.a.getAttribute("src") || this.a.error) this.start(true);
     else if (this.a.paused) this.a.play().catch(() => {});
-    else this.a.pause();
+    else { this.endFade(); this.a.pause(); }
   }
-  seek(s) { this.a.currentTime = s; }
-  step(d, auto) {
+  seek(s) { this.endFade(); this.a.currentTime = s; }
+  step(d, auto, fade) {
     if (d < 0 && this.a.currentTime > 4) return this.seek(0);
     let i = S.index + d;
     if (i >= S.queue.length) {
       if (S.repeat !== "all") { if (!auto) toast("Это последний трек"); return; }
       i = 0;
     }
-    this.jump(Math.max(0, i));
+    auto ? this.jump(i, fade || 0) : this.jump(Math.max(0, i));
   }
   repeat() {}
+  setFade() {}
 }
 
 /** Android: играет системный плеер, он же сам переключает треки в фоне. */
@@ -303,6 +344,8 @@ class AndroidEngine {
     this.jump(Math.max(0, i));
   }
   repeat() { this.call("repeat", { mode: S.repeat }); }
+  setFade() { this.call("fade", { seconds: S.fade }); }
+  setVolume() {}
 }
 
 let failures = 0;
@@ -361,12 +404,14 @@ async function radioFor(id) {
 const waveBatch = (queue) =>
   Wave.build({ favs: S.favs, lists: S.lists, stats: S.stats, banned: S.banned, start: S.wave.start, mode: S.wave.mode, queue }, radioFor);
 
-let extending = false;
-async function extend() {
+let extending = false, noMoreAfter = null;
+/** Продолжает очередь. `scrolled` — до конца списка долистали, ждать конца музыки не нужно. */
+async function extend(scrolled) {
   const last = S.queue.at(-1), wave = S.wave.on;
-  if (extending || !last || S.index < S.queue.length - (wave ? 4 : 2)) return;
+  if (extending || !last || (scrolled ? noMoreAfter === last : S.index < S.queue.length - (wave ? 4 : 2))) return;
   if (!wave && (!S.radio || S.repeat !== "off")) return;
   extending = true;
+  document.body.classList.add("extending");
   let stale = false;
   try {
     let more;
@@ -379,6 +424,7 @@ async function extend() {
     }
     // Пока ждали ответ, пользователь мог включить другое.
     stale = S.queue.at(-1) !== last || S.wave.on !== wave;
+    if (!more.length) noMoreAfter = last;
     if (more.length && !stale) {
       S.queue.push(...more);
       // Волна бесконечна, поэтому давно сыгранное из очереди убираем.
@@ -388,7 +434,14 @@ async function extend() {
     }
   } catch { /* не вышло сейчас — попробуем на следующем треке */ }
   extending = false;
+  document.body.classList.remove("extending");
   if (stale) extend();
+}
+/** Подгружает очередь, когда до конца списка остаётся меньше экрана. */
+function nearListEnd(e) {
+  const l = e.currentTarget;
+  if (l.id === "view" && (S.tab !== "queue" || S.pages.length)) return;
+  if (l.scrollHeight - l.scrollTop - l.clientHeight < l.clientHeight) extend(true);
 }
 
 let waveSeeds = [], waveBusy = false;
@@ -678,6 +731,9 @@ const views = {
         hidden ? button("Вернуть скрытое", () => { S.banned = { tracks: [], artists: [] }; save(); draw(); drawBar(); }) : null,
         button("Забыть историю", () => choose("Забыть, что вы слушали?", [["Забыть", () => { S.stats = {}; S.wave.start = []; S.sync.cleared = Date.now(); cloud.last = 0; save(); syncSoon(); draw(); }], ["Отмена", () => {}]])))];
     const sound = [el("h1", { textContent: "Воспроизведение" }),
+      el("p", { textContent: "Плавный переход между треками" }),
+      el("div", { className: "row" }, ...[[0, "Выкл"], [3, "3 с"], [5, "5 с"], [8, "8 с"], [12, "12 с"]].map(([sec, textContent]) =>
+        el("button", { className: "chip" + (S.fade === sec ? " on" : ""), textContent, onclick: () => { S.fade = sec; engine.setFade(); save(); draw(); } }))),
       el("label", { className: "row" },
         el("input", { type: "checkbox", checked: S.uncensored, onchange: (e) => {
           S.uncensored = e.target.checked; save();
@@ -903,7 +959,7 @@ $("#repeat").onclick = () => {
   engine.repeat(); save(); drawBar();
   toast({ off: "Повтор выключен", all: "Повтор очереди", one: "Повтор трека" }[S.repeat]);
 };
-$("#volume").oninput = (e) => { S.volume = +e.target.value; fill(e.target); if (engine.a) engine.a.volume = S.volume; save(); };
+$("#volume").oninput = (e) => { S.volume = +e.target.value; fill(e.target); engine.setVolume(); save(); };
 $("#open").onclick = (e) => {
   if (!$("#bar").classList.contains("full")) openPlayer();
   else if (e.target.id === "artist") openArtist(current());
@@ -920,7 +976,7 @@ function drawNext() {
   const list = $("#next-list"), top = list.scrollTop;
   // Очень длинную очередь показываем частью вокруг текущего трека.
   const from = Math.max(0, S.index - 100);
-  list.replaceChildren(...S.queue.slice(from, S.index + 200).map((t, k) => trackRow(t, from + k, S.queue, { queue: true })));
+  list.replaceChildren(...S.queue.slice(from).map((t, k) => trackRow(t, from + k, S.queue, { queue: true })));
   mark();
   list.scrollTop = top;
   if (shownIndex === S.index) return;
@@ -930,6 +986,8 @@ function drawNext() {
   shownIndex = S.index;
 }
 $("#close").onclick = closePlayer;
+$("#next-list").addEventListener("scroll", nearListEnd, { passive: true });
+$("#view").addEventListener("scroll", nearListEnd, { passive: true });
 for (const b of document.querySelectorAll("#nav button")) b.onclick = () => go(b.dataset.tab);
 document.addEventListener("keydown", (e) => {
   if (e.target.matches("input, button") || dialog.open || !current()) return;
@@ -951,6 +1009,7 @@ function warmUp() {
   $("#volume").value = S.volume; fill($("#volume"));
   document.body.classList.toggle("android", r.android);
   engine = r.android ? new AndroidEngine() : new WebEngine();
+  engine.setFade();
   if (r.android && current()) {
     const s = await invoke("native", { command: "state", args: {} }).catch(() => null);
     if (!s?.count) engine.load(false);

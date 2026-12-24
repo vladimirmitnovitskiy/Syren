@@ -19,6 +19,7 @@ import com.google.common.util.concurrent.ListenableFuture
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
   private var session: MediaSession? = null
+  private var crossfade: Crossfade? = null
 
   override fun onCreate() {
     super.onCreate()
@@ -32,6 +33,11 @@ class PlaybackService : MediaSessionService() {
       .setHandleAudioBecomingNoisy(true)
       .setWakeMode(C.WAKE_MODE_NETWORK)
       .build()
+    val tail = ExoPlayer.Builder(this)
+      .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+      .setAudioAttributes(audio, false)
+      .build()
+    crossfade = Crossfade(player, tail)
     val open = PendingIntent.getActivity(
       this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
     )
@@ -46,6 +52,8 @@ class PlaybackService : MediaSessionService() {
   }
 
   override fun onDestroy() {
+    crossfade?.release()
+    crossfade = null
     session?.run { player.release(); release() }
     session = null
     super.onDestroy()

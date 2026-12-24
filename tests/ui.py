@@ -28,7 +28,7 @@ def check(name, got, want):
 
 SETUP = r"""
 window.errs=[]; window.onerror=(m)=>{errs.push(m)}; window.onunhandledrejection=(e)=>{errs.push(String(e.reason))};
-invoke('set_uncensored',{on:false}); S.updates=false; S.volume=0; engine.a.volume=0; base='http://127.0.0.1:4598/tone.m4a?';
+invoke('set_uncensored',{on:false}); S.updates=false; S.volume=0; engine.setVolume(); base='http://127.0.0.1:4598/tone.m4a?';
 const names=['Ночной город','Сиреневый туман','Последний поезд','Белый шум','Орбита','Полароид','Тихий океан','Неон'];
 const art=(i)=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="hsl(${i*47%360} 80% 65%)"/><stop offset="1" stop-color="hsl(${(i*47+70)%360} 70% 25%)"/></linearGradient></defs><rect width="100" height="100" fill="url(#a)"/><circle cx="62" cy="40" r="22" fill="#fff8"/></svg>`);
 window.cat=Array.from({length:60},(_,i)=>({id:'r'+i,title:names[i%8],artist:'Артист '+(i%12+1),duration:30,thumb:art(i),explicit:i%3==0,artists:[]}));
@@ -57,6 +57,14 @@ try:
     check("волна играет", js("return [S.wave.on, play.playing, S.queue.length]"), [True, True, 10]); shot("wave")
     js("engine.step(1)"); time.sleep(1); js("document.querySelector('#open').click()"); time.sleep(.8); shot("player")
     check("вся очередь в плеере", js("return [document.querySelectorAll('#next-list .track').length===S.queue.length, +document.querySelector('#next-list .on').dataset.i===S.index]"), [True, True])
+    js("engine.seek(20)"); time.sleep(.5); i = js("return S.index")
+    time.sleep(6.3); mid = js("return [S.index, !!engine.fading, !engine.old.paused, !engine.a.paused, engine.old.currentTime>25, engine.a.currentTime<4]")
+    check("переход накладывает треки", mid, [i + 1, True, True, True, True, True])
+    time.sleep(5); check("после перехода играет один", js("return [S.index, !!engine.fading, engine.old.paused, !engine.a.paused]"), [i + 1, False, True, True])
+    n = js("return S.queue.length"); js("const l=document.querySelector('#next-list'); l.scrollTop=l.scrollHeight"); time.sleep(1)
+    check("очередь растёт при прокрутке", js(f"return S.queue.length>{n} && document.querySelectorAll('#next-list .track').length===S.queue.length"), True)
+    js("closePlayer()"); time.sleep(.8); shot("mini")
+    check("кнопки свёрнутого плеера", js("return [...document.querySelectorAll('#bar button')].filter(b=>b.offsetWidth).map(b=>b.id).join()"), "open,prev,play,next,fav")
     for tab in ("search", "more"): js(f"go('{tab}')"); time.sleep(.7); shot(tab)
     js("go('lists'); S.list='1'; draw()")
     check("кнопка «Назад»", js("return [1,2,3,4].map(()=>[goBack(),S.tab].join())"), ["true,lists", "true,more", "true,wave", "false,wave"])
