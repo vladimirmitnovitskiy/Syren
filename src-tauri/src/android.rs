@@ -56,3 +56,15 @@ pub fn bring_back(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move { call(&app, "bringBack", json!({})).await });
 }
+
+/// Имя файла этой системы в описании новой версии.
+pub const UPDATE: &str = "android";
+
+pub fn can_update() -> bool {
+    true
+}
+
+/// Открывает системный установщик; он же сверяет, что подпись приложения прежняя.
+pub async fn install(app: &AppHandle, file: &std::path::Path) -> Res<()> {
+    call(app, "install", json!({ "path": file.to_string_lossy(), "name": "" })).await.map(|_| ())
+}

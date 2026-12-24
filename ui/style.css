@@ -171,7 +171,8 @@ dialog { transform: translateY(30px) scale(.94); }
 dialog[open], dialog[open]::backdrop { opacity: 1; }
 dialog[open] { transform: none; }
 @starting-style { dialog[open], dialog[open]::backdrop { opacity: 0; } dialog[open] { transform: translateY(30px) scale(.94); } }
-dialog b { display: block; padding: 8px 10px 12px; }
+.notes { white-space: pre-line; }
+dialog b { white-space: pre-line; display: block; padding: 8px 10px 12px; }
 dialog button { white-space: pre-line; display: block; width: 100%; padding: 12px; }
 dialog .field { width: 100%; margin-bottom: 8px; text-align: center; }
 

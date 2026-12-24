@@ -7,10 +7,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import android.webkit.CookieManager
 import androidx.activity.result.ActivityResult
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -230,6 +232,27 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
       } catch (e: Exception) {
         invoke.reject("Не удалось открыть браузер")
+      }
+    }
+  }
+
+  /** Открывает установщик Android для скачанного обновления. */
+  @Command
+  fun install(invoke: Invoke) {
+    val a = invoke.parseArgs(ExportArgs::class.java)
+    activity.runOnUiThread {
+      try {
+        if (!activity.packageManager.canRequestPackageInstalls()) {
+          activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
+          return@runOnUiThread invoke.reject("Разрешите Syren устанавливать приложения и нажмите «Обновить» ещё раз")
+        }
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", File(a.path))
+        activity.startActivity(Intent(Intent.ACTION_VIEW)
+          .setDataAndType(uri, "application/vnd.android.package-archive")
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        invoke.resolve()
+      } catch (e: Exception) {
+        invoke.reject("Не удалось открыть установщик: ${e.message}")
       }
     }
   }

@@ -11,6 +11,8 @@ const S = {
   versions: {},
   // Те же данные со временем изменений: по ним сливаются разные устройства.
   sync: null,
+  // Искать ли новые версии и о какой уже сказали.
+  updates: true, toldVersion: "",
 };
 let play = { playing: false, waiting: false, pos: 0, dur: 0 };
 let engine, base, seeking = false, isAndroid = false;
@@ -43,10 +45,47 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (Sync.stamp(S.sync, S) | statsChanged()) syncSoon();
-    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync } = S;
-    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync } })
+    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion } = S;
+    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion } })
       .catch((e) => toast("Не удалось сохранить: " + e));
   }, 400);
+}
+
+// ---------- обновления ----------
+const upd = { version: "", found: null, busy: false, pct: 0, error: "" };
+/** `asked` — проверку попросил пользователь: тогда говорим и о том, что нового нет. */
+async function checkUpdate(asked) {
+  if (upd.busy || (!asked && !S.updates)) return;
+  try {
+    upd.found = await invoke("check_update"); upd.error = "";
+    if (asked && !upd.found) toast("У вас последняя версия");
+  } catch (e) { if (asked) toast(String(e)); return; }
+  cloudChanged();
+  // Сами напоминаем о каждой версии один раз; дальше она ждёт в «Аккаунте».
+  if (!asked && upd.found && S.toldVersion !== upd.found.version && !dialog.open) {
+    S.toldVersion = upd.found.version; save();
+    choose(`Вышел Syren ${upd.found.version}${upd.found.notes ? "\n\n" + upd.found.notes : ""}`,
+      [["Обновить", installUpdate], ["Позже", () => {}]]);
+  }
+}
+async function installUpdate() {
+  if (upd.busy) return;
+  Object.assign(upd, { busy: true, pct: 0, error: "" });
+  go("settings");
+  $("#view").scrollTop = 0;
+  try { await invoke("install_update"); } catch (e) { upd.error = String(e); toast(upd.error); }
+  upd.busy = false; cloudChanged();
+}
+function updateView() {
+  const row = (...b) => el("div", { className: "row" }, ...b);
+  const out = [el("h1", { textContent: "Обновления" })];
+  if (upd.busy) out.push(el("p", { id: "update-progress", textContent: `Скачиваю… ${upd.pct}%` }));
+  else if (upd.found) out.push(el("p", { className: "notes", textContent: `Вышла версия ${upd.found.version}, у вас ${upd.version}.${upd.found.notes ? "\n\n" + upd.found.notes : ""}` }), row(button("Обновить", installUpdate, true)));
+  else out.push(el("p", { textContent: `У вас версия ${upd.version}.` }), row(button("Проверить", () => checkUpdate(true))));
+  if (upd.error) out.push(el("p", { textContent: "Ошибка: " + upd.error }));
+  out.push(el("label", { className: "row" },
+    el("input", { type: "checkbox", checked: S.updates, onchange: (e) => { S.updates = e.target.checked; save(); } }), "Проверять при запуске"));
+  return out;
 }
 
 // ---------- синхронизация через Google Диск ----------
@@ -529,7 +568,7 @@ const MORE = {
   lists: ["Плейлисты", "list", () => `Плейлистов: ${S.lists.length}`],
   saved: ["Скачанное", "download", () => `Треков: ${S.saved.length}`],
   queue: ["Очередь", "queue", () => `Треков: ${S.queue.length}`],
-  settings: ["Аккаунт", "user", () => (S.loggedIn ? "Вход выполнен" : "Войти в YouTube")],
+  settings: ["Аккаунт", "user", () => (upd.found ? "Есть обновление" : S.loggedIn ? "Вход выполнен" : "Войти в YouTube")],
 };
 /** Шаг назад: страница исполнителя → раздел → «Прочее» → «Волна». С «Волны» возвращает false, и на Android приложение сворачивается. */
 function goBack() {
@@ -646,7 +685,10 @@ const views = {
         } }),
         "Искать версии без цензуры"),
       el("p", { textContent: "Плеер ставит вместо трека перезалив без цензуры или старую загрузку той же песни. Если выбрал не то, откройте меню трека и нажмите «Другая версия»." })];
-    return [...this.account(), ...cloudView(), ...sound, ...tune];
+    const parts = [this.account(), cloudView(), sound, tune, updateView()];
+    // Готовое обновление показываем первым.
+    if (upd.found || upd.busy) parts.unshift(parts.pop());
+    return parts.flat();
   },
   account() {
     return S.loggedIn
@@ -919,6 +961,14 @@ function warmUp() {
   cloud.on = r.drive;
   if (!S.loggedIn) S.tab = "settings";
   draw(); drawBar(); warmUp();
+  upd.version = r.version;
+  window.__TAURI__.event.listen("update-progress", (e) => {
+    upd.pct = e.payload;
+    const p = $("#update-progress");
+    if (p) p.textContent = upd.pct < 100 ? `Скачиваю… ${upd.pct}%` : "Устанавливаю…";
+  });
+  setTimeout(checkUpdate, 4000);
+  setInterval(checkUpdate, 12 * 3600e3);
   syncNow();
   setInterval(syncNow, 5 * 60e3);
   // Вернулись в плеер: на другом устройстве за это время могло что-то измениться.

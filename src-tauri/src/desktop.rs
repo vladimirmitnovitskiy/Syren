@@ -63,3 +63,41 @@ pub fn bring_back(app: &AppHandle) {
         let _ = w.set_focus();
     }
 }
+
+/// Имя файла этой системы в описании новой версии.
+pub const UPDATE: &str = if cfg!(windows) { "windows" } else { "fedora" };
+
+/// Сам себя плеер обновляет, только если установлен из нашего пакета.
+pub fn can_update() -> bool {
+    if cfg!(windows) {
+        return true;
+    }
+    let exists = |p: &str| std::path::Path::new(p).exists();
+    cfg!(target_os = "linux") && !cfg!(debug_assertions)
+        && std::env::current_exe().is_ok_and(|p| p == std::path::Path::new("/usr/bin/syren"))
+        && exists("/usr/bin/dnf") && exists("/usr/bin/pkexec")
+}
+
+/// Запускает установку и перезапускает плеер.
+pub async fn install(app: &AppHandle, file: &std::path::Path) -> Res<()> {
+    if cfg!(windows) {
+        // Тихая установка поверх старой версии с последующим запуском плеера.
+        std::process::Command::new(file).args(["/P", "/R", "/UPDATE"]).spawn().map_err(text)?;
+    } else {
+        let file = file.to_owned();
+        let status = tauri::async_runtime::spawn_blocking(move || {
+            std::process::Command::new("/usr/bin/pkexec").args(["/usr/bin/dnf", "install", "-y"]).arg(file).status()
+        })
+        .await
+        .map_err(text)?
+        .map_err(text)?;
+        match status.code() {
+            Some(0) => {}
+            Some(126 | 127) => return Err("установка отменена".into()),
+            _ => return Err("dnf не смог установить обновление".into()),
+        }
+        std::process::Command::new("/usr/bin/syren").spawn().map_err(text)?;
+    }
+    app.exit(0);
+    Ok(())
+}

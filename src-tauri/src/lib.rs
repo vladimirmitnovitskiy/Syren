@@ -10,9 +10,10 @@ use android as platform;
 use desktop as platform;
 
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use store::Store;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use updates::{Update, Updater};
 use std::collections::HashMap;
 use ytcore::{Card, Page, StreamServer, Track, Version, YtClient};
 
@@ -30,6 +31,9 @@ struct App {
     store: Store,
     /// `None`, если плеер собран без регистрации в Google.
     drive: Option<Drive>,
+    updater: Updater,
+    /// Последняя найденная новая версия.
+    update: Mutex<Option<Update>>,
 }
 
 #[tauri::command]
@@ -37,6 +41,7 @@ fn init(app: State<'_, App>) -> Value {
     json!({
         "base": app.server.base,
         "loggedIn": app.yt.logged_in(),
+        "version": env!("CARGO_PKG_VERSION"),
         "android": cfg!(target_os = "android"),
         "library": app.store.library(),
         "drive": app.drive.as_ref().map(Drive::connected),
@@ -181,6 +186,28 @@ fn drive_connected(app: State<'_, App>) -> bool {
     app.drive.as_ref().is_some_and(Drive::connected)
 }
 
+/// Ищет новую версию для этой системы.
+#[tauri::command]
+async fn check_update(app: State<'_, App>) -> Res<Option<Update>> {
+    let found = app.updater.check(env!("CARGO_PKG_VERSION"), platform::UPDATE).await.map_err(text)?;
+    *app.update.lock().unwrap() = found.clone();
+    Ok(found)
+}
+
+/// Скачивает и ставит найденную версию. `false` — открыта страница загрузки: сам плеер здесь обновиться не может.
+#[tauri::command]
+async fn install_update(handle: AppHandle, app: State<'_, App>) -> Res<bool> {
+    let update = app.update.lock().unwrap().clone().ok_or("новой версии нет")?;
+    if !platform::can_update() {
+        platform::open_url(&handle, Updater::page().into()).map_err(text)?;
+        return Ok(false);
+    }
+    let dir = handle.path().app_cache_dir().map_err(text)?.join("update");
+    let file = app.updater.download(&update, &dir, |pct| { let _ = handle.emit("update-progress", pct); }).await.map_err(text)?;
+    platform::install(&handle, &file).await?;
+    Ok(true)
+}
+
 /// Команды системному плееру Android (на ПК играет сам интерфейс).
 #[tauri::command]
 async fn native(handle: AppHandle, command: String, args: Value) -> Res<Value> {
@@ -215,13 +242,14 @@ pub fn run() {
                 (Some(id), Some(secret)) => Some(Drive::new(Client { id, secret }, data.join("google.txt"))?),
                 _ => None,
             };
-            app.manage(App { yt, server, store, drive });
+            app.manage(App { yt, server, store, drive, updater: Updater::new()?, update: Default::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, browse,
             search_artists, download, downloads, remove_download, export, drive_connect, drive_cancel,
-            drive_disconnect, drive_pull, drive_push, drive_connected, save_library, login, logout, native
+            drive_disconnect, drive_pull, drive_push, drive_connected, check_update,
+            install_update, save_library, login, logout, native
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить приложение");

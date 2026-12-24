@@ -28,7 +28,7 @@ def check(name, got, want):
 
 SETUP = r"""
 window.errs=[]; window.onerror=(m)=>{errs.push(m)}; window.onunhandledrejection=(e)=>{errs.push(String(e.reason))};
-invoke('set_uncensored',{on:false}); S.volume=0; engine.a.volume=0; base='http://127.0.0.1:4598/tone.m4a?';
+invoke('set_uncensored',{on:false}); S.updates=false; S.volume=0; engine.a.volume=0; base='http://127.0.0.1:4598/tone.m4a?';
 const names=['Ночной город','Сиреневый туман','Последний поезд','Белый шум','Орбита','Полароид','Тихий океан','Неон'];
 const art=(i)=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="hsl(${i*47%360} 80% 65%)"/><stop offset="1" stop-color="hsl(${(i*47+70)%360} 70% 25%)"/></linearGradient></defs><rect width="100" height="100" fill="url(#a)"/><circle cx="62" cy="40" r="22" fill="#fff8"/></svg>`);
 window.cat=Array.from({length:60},(_,i)=>({id:'r'+i,title:names[i%8],artist:'Артист '+(i%12+1),duration:30,thumb:art(i),explicit:i%3==0,artists:[]}));
@@ -73,6 +73,9 @@ try:
     js("clearTimeout(cloud.timer); go('settings')"); time.sleep(.6); js("document.querySelector('#view').scrollTop=230"); shot("sync-on")
     js("syncNow()"); time.sleep(1)
     check("без входа — понятная ошибка", js("return [cloud.error,cloud.busy,cloud.on]"), ["Google Диск не подключён", False, False])
+    js("upd.found={version:'9.0.0',notes:'Стало лучше'}; go('settings'); document.querySelector('#view').scrollTop=0"); time.sleep(.6); shot("update")
+    check("новая версия показана первой", js("return document.querySelector('#view h1').innerText"), "Обновления")
+    js("upd.found=null")
     with open(D + "/data/io.syren.music/library.json") as f: saved = json.load(f)
     check("сохранено на диск", [len(saved["favs"]), "sync" in saved], [6, True])
     check("нет ошибок JS", js("return errs"), [])
