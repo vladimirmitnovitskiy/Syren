@@ -70,6 +70,7 @@ rust {
 }
 
 dependencies {
+    implementation("androidx.browser:browser:1.9.0")
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("androidx.media3:media3-session:1.11.2")
     implementation("androidx.webkit:webkit:1.14.0")

@@ -1,5 +1,5 @@
 [workspace]
-members = ["ytcore", "src-tauri"]
+members = ["ytcore", "ytsync", "src-tauri"]
 resolver = "2"
 
 # Без оптимизации QuickJS решает задачи YouTube десятки секунд.

@@ -9,6 +9,8 @@ const S = {
   wave: { on: false, mode: "mix", start: [] }, stats: {}, banned: { tracks: [], artists: [] }, uncensored: true,
   // Версии, выбранные вручную: трек -> загрузка.
   versions: {},
+  // Те же данные со временем изменений: по ним сливаются разные устройства.
+  sync: null,
 };
 let play = { playing: false, waiting: false, pos: 0, dur: 0 };
 let engine, base, seeking = false, isAndroid = false;
@@ -40,10 +42,89 @@ let saveTimer;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions } = S;
-    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions } })
+    if (Sync.stamp(S.sync, S) | statsChanged()) syncSoon();
+    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync } = S;
+    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync } })
       .catch((e) => toast("Не удалось сохранить: " + e));
   }, 400);
+}
+
+// ---------- синхронизация через Google Диск ----------
+/** `on`: null — в этой сборке её нет, false — не подключена, true — работает. */
+const cloud = { on: null, waiting: false, busy: false, tag: "", at: 0, error: "", timer: 0, last: 0 };
+/** Дослушанные и пропущенные треки тоже повод обменяться данными. */
+function statsChanged() {
+  const last = Object.values(S.stats).reduce((m, s) => Math.max(m, s.last), 0), changed = last > cloud.last;
+  cloud.last = last;
+  return changed;
+}
+function syncSoon(ms = 20000) {
+  if (!cloud.on) return;
+  clearTimeout(cloud.timer);
+  cloud.timer = setTimeout(syncNow, ms);
+}
+const localDoc = () => ({ ...S.sync, stats: S.stats });
+function takeDoc(merged) {
+  const old = S.versions, data = Sync.read(merged);
+  Object.assign(S, data);
+  const { stats, ...rest } = merged;
+  S.sync = rest;
+  statsChanged();
+  for (const id of new Set([...Object.keys(old), ...Object.keys(S.versions)]))
+    if (old[id] !== S.versions[id]) invoke("choose_version", { id, version: S.versions[id] ?? null }).catch(() => {});
+  if (S.list && !S.lists.some((l) => l.id === S.list)) S.list = null;
+  save(); drawBar();
+  // Открытый поиск и текст в нём не трогаем.
+  if (!S.pages.length && S.tab !== "search" && !dialog.open) draw();
+}
+async function syncNow() {
+  clearTimeout(cloud.timer);
+  if (!cloud.on || cloud.busy) return;
+  cloud.busy = true; cloudChanged();
+  try {
+    const { docs, tag } = await invoke("drive_pull", { known: cloud.tag });
+    // Пока качали, медиатека могла измениться: берём её нынешнее состояние.
+    Sync.stamp(S.sync, S);
+    let local = localDoc(), remote = null;
+    for (const d of docs) { const doc = JSON.parse(d); remote = remote ? Sync.merge(remote, doc) : doc; }
+    const merged = remote ? Sync.merge(local, remote) : Sync.merge(local, local);
+    if (remote && !Sync.same(merged, local)) takeDoc(merged);
+    const sent = JSON.stringify(merged);
+    const need = docs.length !== 1 ? docs.length > 1 || !tag || sent !== cloud.sent : !Sync.same(merged, remote);
+    cloud.tag = need ? await invoke("drive_push", { doc: sent }) : tag;
+    cloud.sent = sent; cloud.at = Date.now(); cloud.error = "";
+  } catch (e) {
+    cloud.error = String(e.message || e);
+    cloud.on = await invoke("drive_connected").catch(() => cloud.on);
+  }
+  cloud.busy = false; cloudChanged();
+}
+function cloudChanged() {
+  // Причина неудачи должна быть видна, даже если открыт другой экран.
+  if (cloud.error && cloud.error !== cloud.told) toast(cloud.error);
+  cloud.told = cloud.error;
+  if (S.tab === "settings" && !S.pages.length && !dialog.open) draw();
+}
+async function cloudConnect() {
+  cloud.waiting = true; cloud.error = ""; cloudChanged();
+  try { cloud.on = await invoke("drive_connect"); } catch (e) { cloud.error = String(e); }
+  cloud.waiting = false; cloudChanged();
+  if (cloud.on) { toast("Google Диск подключён"); syncNow(); }
+}
+function cloudView() {
+  if (cloud.on === null) return [];
+  const out = [el("h1", { textContent: "Синхронизация" })];
+  const row = (...b) => el("div", { className: "row" }, ...b);
+  if (cloud.waiting) out.push(el("p", { textContent: "Разрешите доступ в браузере и вернитесь сюда." }), row(button("Отмена", () => invoke("drive_cancel"))));
+  else if (!cloud.on) out.push(el("p", { textContent: "Избранное, плейлисты и «Моя волна» станут общими на всех ваших устройствах. Они хранятся на вашем Google Диске в скрытой папке плеера; остальные файлы Диска ему недоступны." }),
+    row(button("Подключить Google Диск", cloudConnect, true)));
+  else out.push(el("p", { textContent: cloud.busy ? "Синхронизирую…" : cloud.at ? "Синхронизировано в " + new Date(cloud.at).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" }) : "Google Диск подключён." }),
+    row(button("Синхронизировать", syncNow, true), button("Отключить", async () => {
+      try { await invoke("drive_disconnect"); } catch (e) { return toast(String(e)); }
+      Object.assign(cloud, { on: false, tag: "", sent: "", at: 0, error: "" }); clearTimeout(cloud.timer); cloudChanged();
+    })));
+  if (cloud.error) out.push(el("p", { textContent: "Ошибка: " + cloud.error }));
+  return out;
 }
 const current = () => S.queue[S.index];
 const isFav = (t) => S.favs.some((f) => f.id === t.id);
@@ -553,10 +634,10 @@ const views = {
   settings() {
     const hidden = S.banned.tracks.length + S.banned.artists.length;
     const tune = [el("h1", { textContent: "Моя волна" }),
-      el("p", { textContent: `Скрыто треков: ${S.banned.tracks.length}, исполнителей: ${S.banned.artists.length}. История и оценки хранятся только на этом устройстве.` }),
+      el("p", { textContent: `Скрыто треков: ${S.banned.tracks.length}, исполнителей: ${S.banned.artists.length}. История и оценки хранятся ${cloud.on ? "на ваших устройствах и вашем Google Диске" : "только на этом устройстве"}.` }),
       el("div", { className: "row" },
         hidden ? button("Вернуть скрытое", () => { S.banned = { tracks: [], artists: [] }; save(); draw(); drawBar(); }) : null,
-        button("Забыть историю", () => choose("Забыть, что вы слушали?", [["Забыть", () => { S.stats = {}; S.wave.start = []; save(); draw(); }], ["Отмена", () => {}]])))];
+        button("Забыть историю", () => choose("Забыть, что вы слушали?", [["Забыть", () => { S.stats = {}; S.wave.start = []; S.sync.cleared = Date.now(); cloud.last = 0; save(); syncSoon(); draw(); }], ["Отмена", () => {}]])))];
     const sound = [el("h1", { textContent: "Воспроизведение" }),
       el("label", { className: "row" },
         el("input", { type: "checkbox", checked: S.uncensored, onchange: (e) => {
@@ -565,7 +646,7 @@ const views = {
         } }),
         "Искать версии без цензуры"),
       el("p", { textContent: "Плеер ставит вместо трека перезалив без цензуры или старую загрузку той же песни. Если выбрал не то, откройте меню трека и нажмите «Другая версия»." })];
-    return [...this.account(), ...sound, ...tune];
+    return [...this.account(), ...cloudView(), ...sound, ...tune];
   },
   account() {
     return S.loggedIn
@@ -833,6 +914,13 @@ function warmUp() {
     if (!s?.count) engine.load(false);
   }
   heard.t = current() || null;
+  S.sync ||= Sync.empty();
+  Sync.stamp(S.sync, S); statsChanged();
+  cloud.on = r.drive;
   if (!S.loggedIn) S.tab = "settings";
   draw(); drawBar(); warmUp();
+  syncNow();
+  setInterval(syncNow, 5 * 60e3);
+  // Вернулись в плеер: на другом устройстве за это время могло что-то измениться.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - cloud.at > 60e3) syncNow(); });
 })();

@@ -1,0 +1,83 @@
+"""Сценарий для tests/ui.sh: управляет плеером через WebKitWebDriver. Снимки экрана остаются в $OUT."""
+import base64, functools, http.server, json, os, subprocess, threading, time, urllib.error, urllib.request
+
+D = os.environ["OUT"]
+env = dict(os.environ, XDG_DATA_HOME=D + "/data", XDG_CACHE_HOME=D + "/cache", TAURI_AUTOMATION="true", TAURI_WEBVIEW_AUTOMATION="true")
+op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+failed = []
+
+
+def rq(method, path, body=None):
+    r = urllib.request.Request("http://127.0.0.1:4599" + path, method=method, data=None if body is None else json.dumps(body).encode(),
+                               headers={"Content-Type": "application/json"})
+    try:
+        return json.load(op.open(r, timeout=20))["value"]
+    except urllib.error.HTTPError as e:
+        raise SystemExit("Ошибка WebDriver: " + e.read().decode()[:700])
+
+
+class Files(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+
+def check(name, got, want):
+    ok = got == want
+    print(("ok   " if ok else "СБОЙ ") + name + ("" if ok else f": {got!r}, ожидалось {want!r}"))
+    if not ok: failed.append(name)
+
+
+SETUP = r"""
+window.errs=[]; window.onerror=(m)=>{errs.push(m)}; window.onunhandledrejection=(e)=>{errs.push(String(e.reason))};
+invoke('set_uncensored',{on:false}); S.volume=0; engine.a.volume=0; base='http://127.0.0.1:4598/tone.m4a?';
+const names=['Ночной город','Сиреневый туман','Последний поезд','Белый шум','Орбита','Полароид','Тихий океан','Неон'];
+const art=(i)=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="hsl(${i*47%360} 80% 65%)"/><stop offset="1" stop-color="hsl(${(i*47+70)%360} 70% 25%)"/></linearGradient></defs><rect width="100" height="100" fill="url(#a)"/><circle cx="62" cy="40" r="22" fill="#fff8"/></svg>`);
+window.cat=Array.from({length:60},(_,i)=>({id:'r'+i,title:names[i%8],artist:'Артист '+(i%12+1),duration:30,thumb:art(i),explicit:i%3==0,artists:[]}));
+for(const t of cat) radios.set(t.id, cat);
+S.favs=cat.slice(0,6); S.lists=[{id:'1',name:'В дорогу',tracks:cat.slice(3,9)}]; S.results=cat.slice(0,20); save();
+"""
+
+wd = subprocess.Popen(["WebKitWebDriver", "--port=4599"], env=env)
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 4598), functools.partial(Files, directory=D))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+time.sleep(1)
+sid = None
+try:
+    caps = {"webkitgtk:browserOptions": {"binary": os.environ["APP"], "args": []}}
+    sid = rq("POST", "/session", {"capabilities": {"alwaysMatch": caps}})["sessionId"]
+    P = "/session/" + sid
+    js = lambda s: rq("POST", P + "/execute/sync", {"script": s, "args": []})
+
+    def shot(name):
+        with open(f"{D}/{name}.png", "wb") as f: f.write(base64.b64decode(rq("GET", P + "/screenshot")))
+
+    time.sleep(2); js(SETUP); time.sleep(1)
+    rq("POST", P + "/window/rect", {"width": 390, "height": 800}); time.sleep(1)
+
+    js("go('wave'); document.querySelector('#wave-play').click()"); time.sleep(2)
+    check("волна играет", js("return [S.wave.on, play.playing, S.queue.length]"), [True, True, 10]); shot("wave")
+    js("engine.step(1)"); time.sleep(1); js("document.querySelector('#open').click()"); time.sleep(.8); shot("player")
+    check("вся очередь в плеере", js("return [document.querySelectorAll('#next-list .track').length===S.queue.length, +document.querySelector('#next-list .on').dataset.i===S.index]"), [True, True])
+    js("go('lists'); S.list='1'; draw()")
+    check("кнопка «Назад»", js("return [1,2,3,4].map(()=>[goBack(),S.tab].join())"), ["true,lists", "true,more", "true,wave", "false,wave"])
+    time.sleep(.8)
+
+    check("медиатека размечена для синхронизации", js("return [Object.keys(S.sync.favs).length, Object.keys(S.sync.lists).length]"), [6, 1])
+    js("go('settings')"); time.sleep(.6); js("document.querySelector('#view').scrollTop=230"); shot("sync-off")
+    js("""const o={favs:[cat[20],...S.favs.slice(1)],lists:[...S.lists,{id:'2',name:'С телефона',tracks:[cat[7]]}],banned:{tracks:[],artists:['артист 9']},versions:{},stats:{}};
+      const d=JSON.parse(JSON.stringify(S.sync)); Sync.stamp(d,o,Date.now()+50); d.stats={r9:{t:cat[9],score:3,last:Date.now()}};
+      cloud.on=true; cloud.at=Date.now(); go('lists'); takeDoc(Sync.merge(localDoc(),JSON.parse(JSON.stringify(d))));""")
+    time.sleep(.8)
+    check("данные с другого устройства применились", js("return [S.favs.map(t=>t.id).join(),S.lists.map(l=>l.name).join(),S.banned.artists.join(),S.stats.r9.score,document.querySelector('#view').innerText.includes('С телефона'),Sync.stamp(S.sync,S)]"),
+          ["r20,r1,r2,r3,r4,r5", "В дорогу,С телефона", "артист 9", 3, True, False])
+    js("clearTimeout(cloud.timer); go('settings')"); time.sleep(.6); js("document.querySelector('#view').scrollTop=230"); shot("sync-on")
+    js("syncNow()"); time.sleep(1)
+    check("без входа — понятная ошибка", js("return [cloud.error,cloud.busy,cloud.on]"), ["Google Диск не подключён", False, False])
+    with open(D + "/data/io.ytplayer.music/library.json") as f: saved = json.load(f)
+    check("сохранено на диск", [len(saved["favs"]), "sync" in saved], [6, True])
+    check("нет ошибок JS", js("return errs"), [])
+finally:
+    if sid:
+        try: rq("DELETE", "/session/" + sid)
+        except BaseException as e: print("закрытие:", e)
+    wd.terminate()
+raise SystemExit(1 if failed else 0)

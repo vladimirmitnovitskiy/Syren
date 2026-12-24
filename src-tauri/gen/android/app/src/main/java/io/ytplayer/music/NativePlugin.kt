@@ -9,6 +9,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.webkit.CookieManager
 import androidx.activity.result.ActivityResult
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -63,6 +64,9 @@ class ExportArgs {
   var path: String = ""
   var name: String = ""
 }
+
+@InvokeArg
+class UrlArgs { var url: String = "" }
 
 @InvokeArg
 class RepeatArgs { var mode: String = "off" }
@@ -213,6 +217,31 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
         uri?.let { resolver.delete(it, null, null) }
         invoke.reject("Не удалось сохранить: ${e.message}")
       }
+    }
+  }
+
+  @Command
+  fun openUrl(invoke: Invoke) {
+    val url = invoke.parseArgs(UrlArgs::class.java).url
+    activity.runOnUiThread {
+      try {
+        // Вкладка поверх плеера: он остаётся в той же задаче, и система реже его останавливает.
+        CustomTabsIntent.Builder().build().launchUrl(activity, Uri.parse(url))
+        invoke.resolve()
+      } catch (e: Exception) {
+        invoke.reject("Не удалось открыть браузер")
+      }
+    }
+  }
+
+  @Command
+  fun bringBack(invoke: Invoke) {
+    activity.runOnUiThread {
+      try {
+        activity.startActivity(Intent(activity, MainActivity::class.java)
+          .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+      } catch (_: Exception) { /* вернутся вручную */ }
+      invoke.resolve()
     }
   }
 

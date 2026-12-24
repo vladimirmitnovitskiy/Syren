@@ -43,3 +43,16 @@ pub async fn export(app: &AppHandle, file: &std::path::Path) -> Res<()> {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     call(app, "export", json!({ "path": file.to_string_lossy(), "name": name })).await.map(|_| ())
 }
+
+/// Google разрешает такой вход только в обычном браузере, не внутри программы.
+pub fn open_url(app: &AppHandle, url: String) -> Result<(), ytsync::Error> {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { call(&app, "openUrl", json!({ "url": url })).await });
+    Ok(())
+}
+
+/// Закрывает страницу входа и показывает плеер.
+pub fn bring_back(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { call(&app, "bringBack", json!({})).await });
+}

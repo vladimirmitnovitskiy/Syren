@@ -7,3 +7,4 @@
 *.keystore
 *.jks
 /dist
+/google-client.json

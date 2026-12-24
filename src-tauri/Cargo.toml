@@ -8,6 +8,7 @@ name = "ytplayer_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
+serde_json = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -16,3 +17,7 @@ serde_json = "1"
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["time", "sync"] }
 ytcore = { path = "../ytcore" }
+ytsync = { path = "../ytsync" }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+open = "5"

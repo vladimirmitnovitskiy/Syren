@@ -51,3 +51,15 @@ pub async fn native(_: &AppHandle, _: &str, _: Value) -> Res<Value> {
 pub async fn export(_: &AppHandle, _: &std::path::Path) -> Res<()> {
     Err("на ПК файлы уже лежат в папке «Музыка»".into())
 }
+
+/// Google разрешает такой вход только в обычном браузере, не внутри программы.
+pub fn open_url(_: &AppHandle, url: String) -> Result<(), ytsync::Error> {
+    Ok(open::that_detached(url)?)
+}
+
+/// Показывает окно плеера после входа в браузере.
+pub fn bring_back(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_focus();
+    }
+}

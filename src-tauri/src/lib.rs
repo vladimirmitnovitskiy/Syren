@@ -16,6 +16,8 @@ use tauri::{AppHandle, Manager, State};
 use std::collections::HashMap;
 use ytcore::{Card, Page, StreamServer, Track, Version, YtClient};
 
+use ytsync::{Client, Drive, Pull};
+
 type Res<T> = Result<T, String>;
 
 pub(crate) fn text(e: impl std::fmt::Display) -> String {
@@ -26,6 +28,8 @@ struct App {
     yt: Arc<YtClient>,
     server: StreamServer,
     store: Store,
+    /// `None`, если плеер собран без регистрации в Google.
+    drive: Option<Drive>,
 }
 
 #[tauri::command]
@@ -35,6 +39,7 @@ fn init(app: State<'_, App>) -> Value {
         "loggedIn": app.yt.logged_in(),
         "android": cfg!(target_os = "android"),
         "library": app.store.library(),
+        "drive": app.drive.as_ref().map(Drive::connected),
     })
 }
 
@@ -141,6 +146,41 @@ async fn logout(handle: AppHandle, app: State<'_, App>) -> Res<()> {
     platform::logout(&handle).await
 }
 
+fn drive<'a>(app: &'a State<'_, App>) -> Res<&'a Drive> {
+    app.drive.as_ref().ok_or("эта сборка без синхронизации".into())
+}
+
+#[tauri::command]
+async fn drive_connect(handle: AppHandle, app: State<'_, App>) -> Res<bool> {
+    drive(&app)?.connect(|url| platform::open_url(&handle, url), || platform::bring_back(&handle)).await.map_err(text)
+}
+
+#[tauri::command]
+fn drive_cancel(app: State<'_, App>) -> Res<()> {
+    drive(&app)?.cancel();
+    Ok(())
+}
+
+#[tauri::command]
+async fn drive_disconnect(app: State<'_, App>) -> Res<()> {
+    drive(&app)?.disconnect().await.map_err(text)
+}
+
+#[tauri::command]
+async fn drive_pull(app: State<'_, App>, known: String) -> Res<Pull> {
+    drive(&app)?.pull(&known).await.map_err(text)
+}
+
+#[tauri::command]
+async fn drive_push(app: State<'_, App>, doc: String) -> Res<String> {
+    drive(&app)?.push(&doc).await.map_err(text)
+}
+
+#[tauri::command]
+fn drive_connected(app: State<'_, App>) -> bool {
+    app.drive.as_ref().is_some_and(Drive::connected)
+}
+
 /// Команды системному плееру Android (на ПК играет сам интерфейс).
 #[tauri::command]
 async fn native(handle: AppHandle, command: String, args: Value) -> Res<Value> {
@@ -171,12 +211,17 @@ pub fn run() {
                 yt.set_cookies(store.cookies()).await;
                 StreamServer::start(yt.clone()).await
             })?;
-            app.manage(App { yt, server, store });
+            let drive = match (option_env!("GOOGLE_CLIENT_ID"), option_env!("GOOGLE_CLIENT_SECRET")) {
+                (Some(id), Some(secret)) => Some(Drive::new(Client { id, secret }, data.join("google.txt"))?),
+                _ => None,
+            };
+            app.manage(App { yt, server, store, drive });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, browse,
-            search_artists, download, downloads, remove_download, export, save_library, login, logout, native
+            search_artists, download, downloads, remove_download, export, drive_connect, drive_cancel,
+            drive_disconnect, drive_pull, drive_push, drive_connected, save_library, login, logout, native
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить приложение");
