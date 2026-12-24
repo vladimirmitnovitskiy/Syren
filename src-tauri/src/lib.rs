@@ -196,7 +196,7 @@ pub fn run() {
             let store = Store::open(data.clone())?;
             // На ПК — обычная папка «Музыка», на Android — память приложения.
             let music = match app.path().audio_dir() {
-                Ok(d) if cfg!(not(target_os = "android")) => d.join("YTplayer"),
+                Ok(d) if cfg!(not(target_os = "android")) => d.join("Syren"),
                 _ => data.join("downloads"),
             };
             let yt = YtClient::new(app.path().app_cache_dir()?, music, data.join("downloads.json"))?;

@@ -13,7 +13,7 @@ const COMMANDS: [&str; 7] = ["load", "sync", "jump", "toggle", "seek", "repeat",
 pub fn plugin() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::new("native-player")
         .setup(|app, api| {
-            app.manage(Native(api.register_android_plugin("io.ytplayer.music", "NativePlugin")?));
+            app.manage(Native(api.register_android_plugin("io.syren.music", "NativePlugin")?));
             Ok(())
         })
         .build()

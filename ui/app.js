@@ -776,7 +776,7 @@ function menu(t, i, { queue, list }) {
     ["Открыть исполнителя", () => openArtist(t)],
     saving.has(t.id) ? null : isSaved(t) ? ["Удалить скачанный файл", () => removeSaved(t)] : ["Скачать", () => saveTracks([t])],
     isAndroid && isSaved(t) && ["Сохранить копию в папку «Музыка»", async () => {
-      try { await invoke("export", { id: t.id }); toast("Сохранено в «Музыка/YTplayer»"); } catch (e) { toast(String(e)); }
+      try { await invoke("export", { id: t.id }); toast("Сохранено в «Музыка/Syren»"); } catch (e) { toast(String(e)); }
     }],
     ["Другая версия", () => pickVersion(t)],
     ["Включить похожее", async () => {

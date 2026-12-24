@@ -1,10 +1,11 @@
 [package]
-name = "ytplayer"
-version = "0.1.0"
+name = "syren"
+version = "1.0.0"
 edition = "2021"
+license = "GPL-3.0-only"
 
 [lib]
-name = "ytplayer_lib"
+name = "syren_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

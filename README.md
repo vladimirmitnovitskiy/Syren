@@ -1,51 +1,83 @@
-# YTplayer
+<div align="center">
+<img src="src-tauri/icon.png" width="128" alt="">
 
-Музыкальный плеер на Rust (Tauri 2) для Linux, Windows, macOS и Android. Музыку берёт с YouTube Music, рекламы нет.
+# Syren
+
+Музыкальный плеер без рекламы для Linux, Windows и Android.<br>Музыка — с YouTube, интерфейс — сиреневый.
+
+<img src="docs/screenshot-phone.png" width="820" alt="Syren на телефоне: волна, плеер, поиск и раздел «Прочее»">
+</div>
+
+## Что умеет
+
+- **Моя волна** — бесконечная музыка по вашему вкусу. Дослушанное и избранное усиливают похожее, дизлайк убирает.
+- **Версии без цензуры** — вместо испорченного трека находит перезалив или старую загрузку. Можно выбрать версию вручную.
+- **Исполнители и альбомы**, поиск, похожие треки, плейлисты и очередь.
+- **Скачивание** — скачанное играет без интернета.
+- **Синхронизация** через ваш собственный Google Диск, без чужих серверов.
+- **Android**: музыка в фоне и управление с экрана блокировки.
+
+## Установка
+
+Готовые файлы лежат в разделе **Releases**.
+
+| Система | Файл | Как поставить |
+|---|---|---|
+| Android 8+ (arm64) | `Syren-android.apk` | открыть на телефоне, разрешить установку из этого источника |
+| Windows 10/11 | `Syren-windows-setup.exe` | запустить; в окне SmartScreen — «Подробнее» → «Выполнить в любом случае» |
+| Fedora | `Syren-fedora.rpm` | `sudo dnf install ./Syren-fedora.rpm` |
+
+YouTube часто не отдаёт музыку без входа. Войти можно в разделе «Прочее» → «Аккаунт». Google может ограничить аккаунт, которым пользуются в сторонних плеерах, поэтому лучше завести отдельный.
+
+## Важно
+
+Syren — любительский проект, он не связан с YouTube и Google. Получать музыку в обход официального приложения запрещают условия YouTube, так что вы пользуетесь плеером на свой риск. Если исполнитель вам нравится, поддержите его: купите альбом или билет на концерт.
+
+Какие данные где хранятся, описано в [политике конфиденциальности](PRIVACY.md).
 
 ## Устройство
 
+Rust и [Tauri 2](https://tauri.app).
+
 | Папка | Что там |
 |---|---|
-| `ytcore/` | Ядро: поиск, вход по cookies, решение JS-задач YouTube (QuickJS), локальный аудиосервер на `127.0.0.1` |
+| `ytcore/` | Ядро: поиск, вход по cookies, решение JS-задач YouTube (QuickJS), версии без цензуры, скачивание, локальный аудиосервер |
+| `ytsync/` | Синхронизация через Google Диск пользователя: вход и обмен файлом |
 | `src-tauri/` | Приложение Tauri: команды, хранение медиатеки, окно входа |
 | `src-tauri/gen/android/` | Android: фоновый сервис Media3, экран входа |
-| `ytsync/` | Синхронизация через Google Диск пользователя: вход и обмен файлом |
-| `ui/` | Интерфейс без сборщиков: HTML, CSS, JS. Слияние медиатек — в `ui/sync.js`, подбор волны — в `ui/wave.js` |
+| `ui/` | Интерфейс без сборщиков: HTML, CSS, JS. Слияние медиатек — в `sync.js`, подбор волны — в `wave.js` |
 
-Проверка ядра на живом YouTube: `cargo run -p ytcore --example check`.
+## Сборка
 
-## Сборка для ПК
+Нужны [rustup](https://rustup.rs) и `cargo install tauri-cli --version "^2" --locked`. Готовые файлы появляются в `dist/`.
 
-Fedora: `sudo dnf install webkit2gtk4.1-devel gtk3-devel libsoup3-devel`
+**Fedora**
 
-    cargo install tauri-cli --version "^2" --locked
-    cd src-tauri && cargo tauri build
+    sudo dnf install webkit2gtk4.1-devel gtk3-devel libsoup3-devel
+    scripts/fedora-rpm.sh
 
-Готовые файлы лежат в `target/release/bundle/`. Версия для macOS собирается только на macOS.
-
-## Сборка для Windows из Linux
+**Windows, из Linux**
 
     sudo dnf install mingw64-gcc mingw64-winpthreads-static mingw32-nsis
     rustup target add x86_64-pc-windows-gnu
     scripts/windows-setup.sh
 
-## Сборка для Android
+**Android** — нужны JDK 21, Android SDK и NDK, пути к ним задаёт `scripts/android-env.sh`
 
-Нужны rustup с целями Android, JDK 21, Android SDK и NDK.
+    rustup target add aarch64-linux-android
+    scripts/android-apk.sh
 
-    source scripts/android-env.sh
-    cd src-tauri && cargo tauri android build --debug --apk --target aarch64
+На macOS плеер должен собираться командой `cargo tauri build`, но там его никто не проверял.
 
-## Синхронизация
-
-Работает, если при сборке в корне проекта лежит `google-client.json`: клиент типа Desktop app из Google Cloud
-с включённым Drive API и единственным разрешением `drive.appdata`. Без файла плеер собирается без синхронизации.
+**Синхронизация** есть в сборке, только если в корне проекта лежит `google-client.json`: клиент типа Desktop app из Google Cloud с включённым Drive API и единственным разрешением `drive.appdata`.
 
 ## Проверки
 
     cargo test -p ytcore -p ytsync
     gjs tests/wave.js && gjs tests/sync.js
-    cargo build -p ytplayer --features tauri/custom-protocol && tests/ui.sh
+    cargo build -p syren --features tauri/custom-protocol && tests/ui.sh
+
+Живой YouTube: `cargo run -p ytcore --example check`.
 
 ## Если музыка перестала играть
 
@@ -54,4 +86,6 @@ YouTube регулярно меняет защиту. Обычно хватае�
 1. `ytcore/js/` из релизов [yt-dlp/ejs](https://github.com/yt-dlp/ejs/releases);
 2. версии клиентов в `ytcore/src/player.rs` и `ytcore/src/music.rs` по [yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/youtube/_base.py).
 
-Данные входа хранятся только на устройстве, в файле `cookies.txt` в папке данных приложения. Это ключ к аккаунту: никому его не передавайте.
+## Лицензия
+
+[GPL-3.0](LICENSE), автор bankai. Скрипты в `ytcore/js/` — [yt-dlp/ejs](https://github.com/yt-dlp/ejs) (Unlicense) с meriyah (ISC) и astring (MIT); их лицензии указаны в самих файлах. Знания о том, как устроен YouTube, взяты из [yt-dlp](https://github.com/yt-dlp/yt-dlp).

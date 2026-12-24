@@ -1,4 +1,4 @@
-package io.ytplayer.music
+package io.syren.music
 
 import android.app.Activity
 import android.content.ComponentName
@@ -193,7 +193,7 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  /** Копирует скачанный трек в общую папку «Музыка/YTplayer». */
+  /** Копирует скачанный трек в общую папку «Музыка/Syren». */
   @Command
   fun export(invoke: Invoke) {
     val a = invoke.parseArgs(ExportArgs::class.java)
@@ -205,7 +205,7 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
         val values = ContentValues().apply {
           put(MediaStore.Audio.Media.DISPLAY_NAME, a.name)
           put(MediaStore.Audio.Media.MIME_TYPE, if (a.name.endsWith(".webm")) "audio/webm" else "audio/mp4")
-          put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/YTplayer")
+          put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Syren")
           put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
         val target = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: error("нет доступа к памяти")

@@ -11,7 +11,7 @@
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@style/Theme.ytplayer"
+        android:theme="@style/Theme.syren"
         android:allowBackup="false"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
@@ -31,7 +31,7 @@
         <activity
             android:name=".LoginActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode"
-            android:theme="@style/Theme.ytplayer"
+            android:theme="@style/Theme.syren"
             android:exported="false" />
 
         <service

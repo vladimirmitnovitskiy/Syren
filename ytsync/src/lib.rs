@@ -316,12 +316,12 @@ async fn wait_code(listener: &TcpListener, state: &str) -> Result<Option<String>
         // Чужие запросы без нашей метки не принимаем.
         let ours = get("state").as_deref() == Some(state);
         let (status, text) = match (ours, get("code")) {
-            (true, Some(_)) => ("200 OK", "Готово! Вернитесь в YTplayer."),
-            (true, None) => ("200 OK", "Доступ не выдан. Вернитесь в YTplayer."),
+            (true, Some(_)) => ("200 OK", "Готово! Вернитесь в Syren."),
+            (true, None) => ("200 OK", "Доступ не выдан. Вернитесь в Syren."),
             _ => ("404 Not Found", ""),
         };
         let page = format!(
-            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>YTplayer</title>\
+            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Syren</title>\
              <body style='margin:0;height:100vh;display:grid;place-items:center;background:#150e25;color:#f7f4ff;font:20px system-ui;text-align:center'>{text}"
         );
         let head = format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", page.len());

@@ -1,4 +1,4 @@
-package io.ytplayer.music
+package io.syren.music
 
 import android.os.Bundle
 import android.webkit.WebView

@@ -57,6 +57,7 @@ try:
     check("волна играет", js("return [S.wave.on, play.playing, S.queue.length]"), [True, True, 10]); shot("wave")
     js("engine.step(1)"); time.sleep(1); js("document.querySelector('#open').click()"); time.sleep(.8); shot("player")
     check("вся очередь в плеере", js("return [document.querySelectorAll('#next-list .track').length===S.queue.length, +document.querySelector('#next-list .on').dataset.i===S.index]"), [True, True])
+    for tab in ("search", "more"): js(f"go('{tab}')"); time.sleep(.7); shot(tab)
     js("go('lists'); S.list='1'; draw()")
     check("кнопка «Назад»", js("return [1,2,3,4].map(()=>[goBack(),S.tab].join())"), ["true,lists", "true,more", "true,wave", "false,wave"])
     time.sleep(.8)
@@ -72,7 +73,7 @@ try:
     js("clearTimeout(cloud.timer); go('settings')"); time.sleep(.6); js("document.querySelector('#view').scrollTop=230"); shot("sync-on")
     js("syncNow()"); time.sleep(1)
     check("без входа — понятная ошибка", js("return [cloud.error,cloud.busy,cloud.on]"), ["Google Диск не подключён", False, False])
-    with open(D + "/data/io.ytplayer.music/library.json") as f: saved = json.load(f)
+    with open(D + "/data/io.syren.music/library.json") as f: saved = json.load(f)
     check("сохранено на диск", [len(saved["favs"]), "sync" in saved], [6, True])
     check("нет ошибок JS", js("return errs"), [])
 finally:

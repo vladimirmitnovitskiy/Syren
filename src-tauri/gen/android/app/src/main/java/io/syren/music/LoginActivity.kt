@@ -1,4 +1,4 @@
-package io.ytplayer.music
+package io.syren.music
 
 import android.annotation.SuppressLint
 import android.app.Activity

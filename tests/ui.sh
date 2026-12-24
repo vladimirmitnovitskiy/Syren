@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Проверяет интерфейс в скрытой сессии mutter: без окон на экране, звука и запросов к YouTube.
-# Нужна свежая сборка: cargo build -p ytplayer --features tauri/custom-protocol
+# Нужна свежая сборка: cargo build -p syren --features tauri/custom-protocol
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export OUT=${1:-$(mktemp -d)} APP=$PWD/target/debug/ytplayer
+export OUT=${1:-$(mktemp -d)} APP=$PWD/target/debug/syren
 mkdir -p "$OUT"; rm -rf "$OUT/data" "$OUT/cache"
 ffmpeg -v error -y -f lavfi -i sine=440:d=30 -c:a aac "$OUT/tone.m4a"
 timeout 90 dbus-run-session -- bash -c '

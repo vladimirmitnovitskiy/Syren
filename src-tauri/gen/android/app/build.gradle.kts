@@ -16,10 +16,10 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 37
-    namespace = "io.ytplayer.music"
+    namespace = "io.syren.music"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "io.ytplayer.music"
+        applicationId = "io.syren.music"
         minSdk = 26
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -40,7 +40,8 @@ android {
         }
         getByName("release") {
             optimization {
-               enable = true
+               // Сжатие кода удаляет классы, которые Tauri находит по имени во время работы.
+               enable = false
             }
             proguardFiles(
                 *fileTree(".") {

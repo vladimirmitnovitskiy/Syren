@@ -1,4 +1,4 @@
-package io.ytplayer.music
+package io.syren.music
 
 import android.app.PendingIntent
 import android.content.Intent

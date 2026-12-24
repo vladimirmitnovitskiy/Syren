@@ -3334,6 +3334,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "syren"
+version = "1.0.0"
+dependencies = [
+ "open",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "ytcore",
+ "ytsync",
+]
+
+[[package]]
 name = "system-deps"
 version = "7.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4716,20 +4730,6 @@ dependencies = [
  "sha1",
  "tokio",
  "url",
-]
-
-[[package]]
-name = "ytplayer"
-version = "0.1.0"
-dependencies = [
- "open",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tokio",
- "ytcore",
- "ytsync",
 ]
 
 [[package]]
