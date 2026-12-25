@@ -68,7 +68,10 @@ class ExportArgs {
 }
 
 @InvokeArg
-class FadeArgs { var seconds: Int = 0 }
+class SoundArgs {
+  var fade: Int = 0
+  var level: Boolean = true
+}
 
 @InvokeArg
 class UrlArgs { var url: String = "" }
@@ -172,8 +175,10 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   @Command
-  fun fade(invoke: Invoke) {
-    Crossfade.fadeMs = invoke.parseArgs(FadeArgs::class.java).seconds.coerceIn(0, 12) * 1000L
+  fun sound(invoke: Invoke) {
+    val a = invoke.parseArgs(SoundArgs::class.java)
+    Crossfade.fadeMs = a.fade.coerceIn(0, 12) * 1000L
+    Crossfade.level = a.level
     invoke.resolve()
   }
 

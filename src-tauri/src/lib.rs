@@ -15,7 +15,7 @@ use store::Store;
 use tauri::{AppHandle, Emitter, Manager, State};
 use updates::{Update, Updater};
 use std::collections::HashMap;
-use ytcore::{Card, Page, StreamServer, Track, Version, YtClient};
+use ytcore::{Card, Lyrics, Page, StreamServer, Track, Version, YtClient};
 
 use ytsync::{Client, Drive, Pull};
 
@@ -73,6 +73,17 @@ async fn set_uncensored(app: State<'_, App>, on: bool) -> Res<()> {
     app.yt.set_uncensored(on);
     app.yt.forget_streams().await;
     Ok(())
+}
+
+/// Громкость трека относительно обычной, дБ.
+#[tauri::command]
+async fn loudness(app: State<'_, App>, id: String) -> Res<Option<f32>> {
+    app.yt.loudness(&id).await.map_err(text)
+}
+
+#[tauri::command]
+async fn lyrics(app: State<'_, App>, track: Track) -> Res<Option<Lyrics>> {
+    app.yt.lyrics(&track).await.map_err(text)
 }
 
 /// Страница исполнителя, альбома или плейлиста.
@@ -246,7 +257,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, browse,
+            init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, browse, loudness, lyrics,
             search_artists, download, downloads, remove_download, export, drive_connect, drive_cancel,
             drive_disconnect, drive_pull, drive_push, drive_connected, check_update,
             install_update, save_library, login, logout, native

@@ -8,6 +8,8 @@ Syren не собирает данные о вас. У проекта нет с�
 
 **YouTube** получает ваши поисковые запросы и запросы музыки, а если вы вошли — вместе с данными входа. К ним применяется [политика Google](https://policies.google.com/privacy).
 
+**LRCLIB**, открытая база текстов песен, получает название и исполнителя, только когда вы открываете текст песни.
+
 **GitHub** плеер спрашивает при запуске, не вышла ли новая версия. GitHub, как любой сайт, видит при этом ваш IP-адрес. Проверку можно отключить в разделе «Аккаунт» → «Обновления».
 
 **Google Диск** используется, только если вы сами его подключили:
@@ -33,6 +35,8 @@ Syren does not collect any data about you. The project has no server, analytics 
 **On your device** the player stores favourites, playlists, the queue, listening history and ratings, downloaded tracks and, if you signed in, your YouTube session. The player never sees your Google password. "Выйти" (Sign out) deletes the session; uninstalling the Android app deletes everything.
 
 **YouTube** receives your searches and music requests, together with your session if you signed in. [Google's privacy policy](https://policies.google.com/privacy) applies to them.
+
+**LRCLIB**, an open lyrics database, receives the title and artist only when you open the lyrics.
 
 **GitHub** is asked at startup whether a new version is available. Like any website, it sees your IP address. You can turn the check off under «Аккаунт» → «Обновления» (Account → Updates).
 

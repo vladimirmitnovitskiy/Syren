@@ -8,7 +8,7 @@ use tauri::{
 struct Native(PluginHandle<Wry>);
 
 /// Команды, которые интерфейсу разрешено передавать плееру.
-const COMMANDS: [&str; 8] = ["fade", "load", "sync", "jump", "toggle", "seek", "repeat", "state"];
+const COMMANDS: [&str; 8] = ["sound", "load", "sync", "jump", "toggle", "seek", "repeat", "state"];
 
 pub fn plugin() -> TauriPlugin<Wry> {
     tauri::plugin::Builder::new("native-player")

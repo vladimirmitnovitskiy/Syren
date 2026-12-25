@@ -42,6 +42,13 @@ impl YtClient {
         if !valid_video_id(id) {
             bail!("неверный идентификатор трека");
         }
+        // Плеер, громкость и предзагрузка спрашивают об одном треке разом: ищем ссылку один раз.
+        let lock = {
+            let mut pending = self.pending.lock().unwrap();
+            pending.retain(|_, l| Arc::strong_count(l) > 1);
+            pending.entry(id.to_owned()).or_default().clone()
+        };
+        let _guard = lock.lock().await;
         if !fresh {
             if let Some(s) = self.streams.lock().await.get(id) {
                 if s.expires > now() + 60 {
@@ -97,7 +104,7 @@ impl YtClient {
         check_playable(&resp, false)?;
         let f = pick_audio(&resp)?;
         let url = f["url"].as_str().context("YouTube не прислал ссылку на аудио")?;
-        make_stream(Url::parse(url)?, &f, VISION_UA)
+        make_stream(Url::parse(url)?, &f, VISION_UA, loudness(&resp, &f))
     }
 
     async fn audio_signed_in(&self, id: &str, cookies: &str) -> Result<AudioStream> {
@@ -141,7 +148,7 @@ impl YtClient {
         check_playable(&resp, true)?;
         let f = pick_audio(&resp)?;
         let url = self.decipher(&f, &s).await?;
-        make_stream(url, &f, TV_UA)
+        make_stream(url, &f, TV_UA, loudness(&resp, &f))
     }
 
     async fn decipher(&self, f: &Value, s: &Arc<Session>) -> Result<Url> {
@@ -320,7 +327,14 @@ fn pick_audio(resp: &Value) -> Result<Value> {
         .context("YouTube не отдал аудиодорожку для этого трека")
 }
 
-fn make_stream(url: Url, f: &Value, user_agent: &'static str) -> Result<AudioStream> {
+/// Громкость относительно уровня, к которому YouTube приводит все видео.
+fn loudness(resp: &Value, f: &Value) -> Option<f32> {
+    let audio = &resp["playerConfig"]["audioConfig"];
+    let db = [&f["loudnessDb"], &audio["loudnessDb"]].into_iter().find_map(Value::as_f64)?;
+    (db.is_finite() && db.abs() < 60.0).then_some(db as f32)
+}
+
+fn make_stream(url: Url, f: &Value, user_agent: &'static str, loudness: Option<f32>) -> Result<AudioStream> {
     let host_ok = url.scheme() == "https"
         && url.host_str().is_some_and(|h| h.ends_with(".googlevideo.com"));
     if !host_ok {
@@ -337,5 +351,29 @@ fn make_stream(url: Url, f: &Value, user_agent: &'static str) -> Result<AudioStr
         url: url.into(),
         user_agent,
         expires,
+        loudness,
     })
+}
+
+impl YtClient {
+    /// Громкость трека в дБ относительно обычной; `None`, если YouTube её не сообщил.
+    pub async fn loudness(&self, id: &str) -> Result<Option<f32>> {
+        match self.downloaded_loudness(id) {
+            Some(known) => Ok(known),
+            None => Ok(self.audio(id, false).await?.loudness),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loudness_sources() {
+        let resp = json!({ "playerConfig": { "audioConfig": { "loudnessDb": 5.5 } } });
+        assert_eq!(loudness(&resp, &json!({ "loudnessDb": -3.0 })), Some(-3.0));
+        assert_eq!(loudness(&resp, &json!({})), Some(5.5));
+        assert_eq!(loudness(&json!({}), &json!({ "loudnessDb": 900 })), None);
+    }
 }

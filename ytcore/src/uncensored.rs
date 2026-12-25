@@ -11,7 +11,7 @@ pub(crate) static NOTES: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-fn title_key(title: &str) -> String {
+pub(crate) fn title_key(title: &str) -> String {
     NOTES.replace_all(title, "").to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 

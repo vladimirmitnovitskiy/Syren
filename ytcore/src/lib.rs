@@ -1,6 +1,7 @@
 //! Ядро плеера: поиск, получение аудиопотока и локальный сервер для него.
 mod browse;
 mod downloads;
+mod lyrics;
 mod music;
 mod player;
 mod reupload;
@@ -21,6 +22,7 @@ use std::{
 use tokio::sync::Mutex;
 
 pub use browse::{Artist, Card, Page};
+pub use lyrics::Lyrics;
 pub use reupload::Version;
 pub use server::StreamServer;
 
@@ -48,6 +50,8 @@ pub struct AudioStream {
     pub size: u64,
     pub user_agent: &'static str,
     pub expires: u64,
+    /// Насколько трек громче обычного по измерению YouTube, дБ.
+    pub loudness: Option<f32>,
 }
 
 pub struct YtClient {
@@ -64,6 +68,8 @@ pub struct YtClient {
     /// Выбор пользователя; он важнее автоматического.
     chosen: std::sync::Mutex<HashMap<String, String>>,
     resolving: Mutex<()>,
+    /// Треки, ссылки на которые сейчас ищутся.
+    pending: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// До этого времени не ищем замены сами: YouTube просил подождать.
     quiet_until: AtomicU64,
 }
@@ -91,6 +97,7 @@ impl YtClient {
             swaps: std::sync::Mutex::new(swaps),
             chosen: Default::default(),
             resolving: Default::default(),
+            pending: Default::default(),
             quiet_until: AtomicU64::new(0),
         }))
     }

@@ -34,12 +34,14 @@
     <button id="repeat" title="Повтор"><svg><use href="#i-repeat"/></svg><sup>1</sup></button>
   </div>
   <div class="extra">
+    <button id="words" title="Текст песни"><svg><use href="#i-words"/></svg></button>
     <button id="dislike" title="Не нравится"><svg><use href="#i-dislike"/></svg></button>
     <button id="download" title="Скачать"><svg><use href="#i-download"/></svg></button>
     <button id="fav" title="В избранное"><svg><use href="#i-heart"/></svg></button>
     <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Громкость">
   </div>
   <button id="close" title="Свернуть"><svg><use href="#i-down"/></svg></button>
+  <div id="lyrics" hidden></div>
   <section id="upnext" aria-label="Очередь"><div id="next-list"></div></section>
 </footer>
 <div id="toast" role="status"></div>
@@ -63,6 +65,7 @@
   <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
   <symbol id="i-forward" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-words" viewBox="0 0 24 24"><path d="M5 5h14v11H11l-4 4v-4H5zM9 9h6M9 12.5h4"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
 </svg>
 <script src="wave.js"></script>

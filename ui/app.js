@@ -13,6 +13,8 @@ const S = {
   sync: null,
   // Плавный переход между треками, секунд; 0 — выключен.
   fade: 5,
+  // Одинаковая громкость треков.
+  level: true,
   // Искать ли новые версии и о какой уже сказали.
   updates: true, toldVersion: "",
 };
@@ -47,8 +49,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (Sync.stamp(S.sync, S) | statsChanged()) syncSoon();
-    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade } = S;
-    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade } })
+    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level } = S;
+    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level } })
       .catch((e) => toast("Не удалось сохранить: " + e));
   }, 400);
 }
@@ -213,6 +215,10 @@ async function closePlayer() {
 }
 
 // ---------- воспроизведение ----------
+/** Множитель громкости по измерению YouTube. Усилить тихие нельзя, поэтому остальные чуть приглушаем до их уровня. */
+const HEADROOM = 4;
+const gainFor = (db) => (S.level ? 10 ** (Math.max(-20, Math.min(0, -HEADROOM - (db || 0))) / 20) : 1);
+
 /** ПК: играет элемент <audio>, очередь ведём сами. Второй элемент нужен для плавного перехода. */
 class WebEngine {
   constructor() {
@@ -264,20 +270,25 @@ class WebEngine {
   }
   setVolume() {
     const f = this.fading;
-    if (!f) { this.a.volume = S.volume; return; }
+    const loud = (a) => S.volume * gainFor(a.loudness);
+    if (!f) { this.a.volume = loud(this.a); return; }
     // Новый трек мог начаться позже из-за загрузки, поэтому его громкость растёт по его же времени.
     const part = (x) => Math.min(1, Math.max(0, x / f.sec)) * Math.PI / 2;
     const out = this.old.ended ? f.sec : this.old.currentTime - f.from;
-    this.old.volume = S.volume * Math.max(0, Math.cos(part(out)));
-    this.a.volume = S.volume * Math.sin(part(this.a.currentTime));
+    this.old.volume = loud(this.old) * Math.max(0, Math.cos(part(out)));
+    this.a.volume = loud(this.a) * Math.sin(part(this.a.currentTime));
     if (out >= f.sec && this.a.currentTime >= f.sec) this.endFade();
   }
   start(autoplay, fade = 0) {
     const t = current();
     if (!t) return;
     if (fade) this.beginFade(fade); else this.endFade();
-    this.a.src = base + t.id;
+    const a = this.a;
+    a.src = base + t.id; a.loudness = 0;
     this.setVolume();
+    invoke("loudness", { id: t.id }).then((db) => {
+      if (a.getAttribute("src") === base + t.id) { a.loudness = db; this.setVolume(); }
+    }).catch(() => {});
     if (autoplay) this.a.play().catch(() => {});
     if (navigator.mediaSession && window.MediaMetadata) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -308,7 +319,7 @@ class WebEngine {
     auto ? this.jump(i, fade || 0) : this.jump(Math.max(0, i));
   }
   repeat() {}
-  setFade() {}
+  setSound() { this.setVolume(); }
 }
 
 /** Android: играет системный плеер, он же сам переключает треки в фоне. */
@@ -344,7 +355,7 @@ class AndroidEngine {
     this.jump(Math.max(0, i));
   }
   repeat() { this.call("repeat", { mode: S.repeat }); }
-  setFade() { this.call("fade", { seconds: S.fade }); }
+  setSound() { this.call("sound", { fade: S.fade, level: S.level }); }
   setVolume() {}
 }
 
@@ -369,6 +380,7 @@ function changed() {
   drawBar();
   mark();
   drawNext();
+  if (words.on) loadWords();
   extend();
 }
 /** Сколько трека на самом деле прозвучало: перемотка вперёд не считается. */
@@ -615,6 +627,15 @@ function pageView(p) {
   return out;
 }
 
+/** Показывает, что выравнивание действительно работает. */
+function loudnessNote(t) {
+  const p = el("p", { textContent: "" });
+  invoke("loudness", { id: t.id }).then((db) => {
+    p.textContent = db == null ? "YouTube не сообщил громкость этого трека"
+      : `Сейчас играет: ${Math.abs(db) < 0.5 ? "обычная громкость" : `на ${Math.abs(db).toFixed(1)} дБ ${db > 0 ? "громче" : "тише"} обычного`}`;
+  }).catch(() => {});
+  return p;
+}
 /** Разделы вкладки «Прочее». */
 const MORE = {
   favs: ["Избранное", "heart", () => `Треков: ${S.favs.length}`],
@@ -731,9 +752,13 @@ const views = {
         hidden ? button("Вернуть скрытое", () => { S.banned = { tracks: [], artists: [] }; save(); draw(); drawBar(); }) : null,
         button("Забыть историю", () => choose("Забыть, что вы слушали?", [["Забыть", () => { S.stats = {}; S.wave.start = []; S.sync.cleared = Date.now(); cloud.last = 0; save(); syncSoon(); draw(); }], ["Отмена", () => {}]])))];
     const sound = [el("h1", { textContent: "Воспроизведение" }),
+      el("label", { className: "row" },
+        el("input", { type: "checkbox", checked: S.level, onchange: (e) => { S.level = e.target.checked; engine.setSound(); save(); draw(); } }),
+        "Одинаковая громкость треков"),
+      S.level && current() ? loudnessNote(current()) : null,
       el("p", { textContent: "Плавный переход между треками" }),
       el("div", { className: "row" }, ...[[0, "Выкл"], [3, "3 с"], [5, "5 с"], [8, "8 с"], [12, "12 с"]].map(([sec, textContent]) =>
-        el("button", { className: "chip" + (S.fade === sec ? " on" : ""), textContent, onclick: () => { S.fade = sec; engine.setFade(); save(); draw(); } }))),
+        el("button", { className: "chip" + (S.fade === sec ? " on" : ""), textContent, onclick: () => { S.fade = sec; engine.setSound(); save(); draw(); } }))),
       el("label", { className: "row" },
         el("input", { type: "checkbox", checked: S.uncensored, onchange: (e) => {
           S.uncensored = e.target.checked; save();
@@ -744,7 +769,7 @@ const views = {
     const parts = [this.account(), cloudView(), sound, tune, updateView()];
     // Готовое обновление показываем первым.
     if (upd.found || upd.busy) parts.unshift(parts.pop());
-    return parts.flat();
+    return parts.flat().filter(Boolean);
   },
   account() {
     return S.loggedIn
@@ -912,6 +937,7 @@ function drawBar() {
   $("#bar").hidden = !t;
   if (!t) return;
   listen();
+  if (play.pos !== clock.pos) clock = { pos: play.pos, at: performance.now() };
   if (play.pos > 5) failures = 0;
   $("#title").textContent = t.title;
   $("#artist").textContent = t.artist + (swapped === t.id ? " · другая версия" : "");
@@ -950,6 +976,66 @@ $("#dislike").onclick = () => {
   if (!isBanned(t)) return dislike(t);
   S.banned.tracks = S.banned.tracks.filter((b) => b.id !== t.id); save(); drawBar();
 };
+
+// ---------- текст песни ----------
+const words = { on: false, id: null, lines: [], synced: false, now: -1, touched: 0, cache: new Map() };
+/** Последнее известное место в песне: плеер сообщает его редко, между сообщениями досчитываем сами. */
+let clock = { pos: 0, at: 0 };
+$("#words").onclick = () => {
+  const full = $("#bar").classList.contains("full");
+  words.on = !full || !words.on;
+  if (!full) openPlayer();
+  $("#bar").classList.toggle("words", words.on);
+  $("#words").classList.toggle("on", words.on);
+  $("#lyrics").hidden = !words.on;
+  if (!words.on) return;
+  $("#bar").scrollTo({ top: 0, behavior: "smooth" });
+  animate($("#lyrics"), [{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], 320);
+  words.now = -1;
+  loadWords();
+};
+async function loadWords() {
+  const t = current(), box = $("#lyrics");
+  if (!t || words.id === t.id) return;
+  Object.assign(words, { id: t.id, lines: [], synced: false, now: -1 });
+  const note = (text) => { box.replaceChildren(el("p", { className: "note", textContent: text })); box.scrollTop = 0; };
+  let found = words.cache.get(t.id);
+  if (found === undefined) {
+    note("Ищу текст…");
+    try { found = await invoke("lyrics", { track: t }); } catch (e) {
+      if (words.id === t.id) { note(String(e)); words.id = null; }
+      return;
+    }
+    words.cache.set(t.id, found);
+  }
+  if (words.id !== t.id) return;
+  if (!found) return note("Текста этой песни нет в базе");
+  Object.assign(words, { lines: found.lines, synced: found.synced });
+  box.classList.toggle("synced", found.synced);
+  box.replaceChildren(...found.lines.map((l) => el("p", {
+    textContent: l.text || (found.synced ? "♪" : "\u00a0"),
+    onclick: found.synced ? () => { words.touched = 0; engine.seek(l.at); clock = { pos: l.at, at: performance.now() }; } : null,
+  })));
+  box.scrollTop = 0;
+}
+/** Подсвечивает строку, которая поётся сейчас. */
+function followWords() {
+  if (!words.on || !words.synced || document.hidden || !$("#bar").classList.contains("full")) return;
+  const pos = clock.pos + (play.playing && !play.waiting ? Math.min(1, (performance.now() - clock.at) / 1000) : 0);
+  let i = words.lines.findIndex((l) => l.at > pos + 0.15);
+  i = (i < 0 ? words.lines.length : i) - 1;
+  if (i === words.now) return;
+  words.now = i;
+  const box = $("#lyrics");
+  [...box.children].forEach((p, k) => p.classList.toggle("on", k === i));
+  // Пока человек листает сам, не отбираем у него прокрутку.
+  if (performance.now() - words.touched < 4000 && words.touched) return;
+  const p = box.children[Math.max(0, i)];
+  if (p) box.scrollTo({ top: p.offsetTop - box.clientHeight / 2 + p.offsetHeight / 2, behavior: calm.matches ? "instant" : "smooth" });
+}
+setInterval(followWords, 100);
+for (const e of ["wheel", "touchmove"]) $("#lyrics").addEventListener(e, () => { words.touched = performance.now(); }, { passive: true });
+
 $("#shuffle").onclick = () => {
   S.queue = [...S.queue.slice(0, S.index + 1), ...shuffled(S.queue.slice(S.index + 1))];
   queueEdited(); toast("Очередь перемешана");
@@ -1009,7 +1095,7 @@ function warmUp() {
   $("#volume").value = S.volume; fill($("#volume"));
   document.body.classList.toggle("android", r.android);
   engine = r.android ? new AndroidEngine() : new WebEngine();
-  engine.setFade();
+  engine.setSound();
   if (r.android && current()) {
     const s = await invoke("native", { command: "state", args: {} }).catch(() => null);
     if (!s?.count) engine.load(false);

@@ -31,7 +31,7 @@ impl StreamServer {
         let key: String = rand::rng().sample_iter(Alphanumeric).take(32).map(char::from).collect();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}/{key}/", listener.local_addr()?);
-        let app = Router::new().route("/{key}/{id}", get(stream)).with_state(App { yt, key: key.into() });
+        let app = Router::new().route("/{key}/{id}", get(stream)).route("/{key}/{id}/loudness", get(loudness)).with_state(App { yt, key: key.into() });
         tokio::spawn(async move { axum::serve(listener, app).await });
         Ok(Self { base })
     }
@@ -60,6 +60,17 @@ fn parse_range(h: Option<&str>, size: u64) -> Result<Option<(u64, u64)>, ()> {
         return Err(());
     }
     Ok(Some((start, end)))
+}
+
+/// Громкость трека для системного плеера Android; пустой ответ — неизвестна.
+async fn loudness(State(app): State<App>, Path((key, id)): Path<(String, String)>) -> Response<Body> {
+    if *key != *app.key {
+        return fail(StatusCode::NOT_FOUND, String::new());
+    }
+    match app.yt.loudness(&id).await {
+        Ok(db) => fail(StatusCode::OK, db.map(|d| d.to_string()).unwrap_or_default()),
+        Err(e) => fail(StatusCode::BAD_GATEWAY, format!("{e:#}")),
+    }
 }
 
 /// Отдаёт скачанный файл: интернет для него не нужен.

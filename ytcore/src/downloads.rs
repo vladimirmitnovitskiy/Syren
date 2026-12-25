@@ -15,6 +15,8 @@ struct Entry {
     track: Track,
     file: PathBuf,
     at: u64,
+    #[serde(default)]
+    loudness: Option<f32>,
 }
 
 pub(crate) struct Downloads {
@@ -66,6 +68,7 @@ impl YtClient {
             return Ok(f);
         }
         let audio = self.audio(&t.id, false).await?;
+        let loudness = audio.loudness;
         let ext = if audio.mime.contains("webm") { "webm" } else { "m4a" };
         tokio::fs::create_dir_all(&self.downloads.dir).await.context("нет доступа к папке для музыки")?;
         let part = self.downloads.dir.join(format!(".{}.part", t.id));
@@ -76,7 +79,7 @@ impl YtClient {
         }
         let file = free_path(&self.downloads.dir, t, ext);
         tokio::fs::rename(&part, &file).await?;
-        let entry = Entry { track: t.clone(), file: file.clone(), at: crate::now() };
+        let entry = Entry { track: t.clone(), file: file.clone(), at: crate::now(), loudness };
         self.downloads.items.lock().unwrap().insert(t.id.clone(), entry);
         self.downloads.save()?;
         Ok(file)
@@ -121,6 +124,12 @@ impl YtClient {
         all.into_iter().map(|e| e.track.clone()).collect()
     }
 
+    /// Внешний `None` — трек не скачан.
+    pub(crate) fn downloaded_loudness(&self, id: &str) -> Option<Option<f32>> {
+        self.downloads.file(id)?;
+        self.downloads.items.lock().unwrap().get(id).map(|e| e.loudness)
+    }
+
     pub fn downloaded_file(&self, id: &str) -> Option<PathBuf> {
         self.downloads.file(id)
     }
@@ -158,7 +167,7 @@ mod tests {
         let (index, file) = (dir.join("i.json"), dir.join("a.m4a"));
         std::fs::write(&file, b"x").unwrap();
         let d = Downloads::open(dir.clone(), index.clone());
-        d.items.lock().unwrap().insert("a".into(), Entry { track: Track::default(), file: file.clone(), at: 1 });
+        d.items.lock().unwrap().insert("a".into(), Entry { track: Track::default(), file: file.clone(), at: 1, loudness: None });
         d.save().unwrap();
         let d = Downloads::open(dir.clone(), index);
         assert_eq!(d.file("a"), Some(file.clone()));
