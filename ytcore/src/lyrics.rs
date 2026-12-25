@@ -7,8 +7,10 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 const API: &str = "https://lrclib.net/api";
-/// Синхронный текст от записи другой длины будет опаздывать или спешить.
-const SYNC_GAP: f64 = 3.0;
+/// При такой разнице длин строки совпадают почти наверняка.
+const EXACT: f64 = 3.0;
+/// А это уже скорее другая запись: концерт или ремикс.
+const MAX_GAP: f64 = 30.0;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +37,8 @@ pub struct Line {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Lyrics {
     pub synced: bool,
+    /// Текст точно от записи такой же длины.
+    pub exact: bool,
     pub lines: Vec<Line>,
 }
 
@@ -73,12 +77,12 @@ fn pick(t: &Track, found: &[Found]) -> Option<Lyrics> {
     let good: Vec<&Found> = found.iter().filter(fits).collect();
     let synced = good
         .iter()
-        .filter(|f| gap(f) <= SYNC_GAP)
+        .filter(|f| gap(f) <= MAX_GAP)
         .filter_map(|f| Some((gap(f), parse_lrc(filled(&f.synced_lyrics)?))))
         .filter(|(_, l)| l.iter().any(|l| !l.text.is_empty()))
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some((_, lines)) = synced {
-        return Some(Lyrics { synced: true, lines });
+    if let Some((gap, lines)) = synced {
+        return Some(Lyrics { synced: true, exact: gap <= EXACT, lines });
     }
     let plain = good.iter().min_by(|a, b| gap(a).total_cmp(&gap(b))).and_then(|_| {
         let mut by_gap = good.clone();
@@ -88,7 +92,7 @@ fn pick(t: &Track, found: &[Found]) -> Option<Lyrics> {
             filled(&f.plain_lyrics).map(lines).or_else(|| Some(parse_lrc(filled(&f.synced_lyrics)?)))
         })
     })?;
-    Some(Lyrics { synced: false, lines: plain })
+    Some(Lyrics { synced: false, exact: false, lines: plain })
 }
 
 impl YtClient {
@@ -96,8 +100,19 @@ impl YtClient {
     pub async fn lyrics(&self, t: &Track) -> Result<Option<Lyrics>> {
         let title = NOTES.replace_all(&t.title, "").into_owned();
         let artist = artists(t).first().cloned().unwrap_or_default();
-        let url = url::Url::parse_with_params(&format!("{API}/search"), [("track_name", &title), ("artist_name", &artist)])?;
-        let found: Vec<Found> = self
+        let mut found = self.find_lyrics(&[("track_name", &title), ("artist_name", &artist)]).await?;
+        let best = pick(t, &found);
+        if best.as_ref().is_some_and(|l| l.exact) {
+            return Ok(best);
+        }
+        // Общий поиск иногда находит варианты, которых нет в поиске по полям.
+        found.extend(self.find_lyrics(&[("q", &format!("{artist} {title}"))]).await.unwrap_or_default());
+        Ok(pick(t, &found))
+    }
+
+    async fn find_lyrics(&self, query: &[(&str, &str)]) -> Result<Vec<Found>> {
+        let url = url::Url::parse_with_params(&format!("{API}/search"), query)?;
+        Ok(self
             .http
             .get(url)
             .header("User-Agent", "Syren (https://github.com/vladimirmitnovitskiy/Syren)")
@@ -107,8 +122,7 @@ impl YtClient {
             .error_for_status()
             .context("база текстов не отвечает")?
             .json()
-            .await?;
-        Ok(pick(t, &found))
+            .await?)
     }
 }
 
@@ -133,9 +147,12 @@ mod tests {
         let t = Track { title: "Группа крови".into(), ..t };
         let all = [f("Группа крови", 237.0, "a", "[00:01.00]чужая длина"), f("Группа крови", 286.0, "b", "[00:01.00]наша"), f("Другая", 285.0, "c", "[00:01.00]нет")];
         let l = pick(&t, &all).unwrap();
-        assert!(l.synced && l.lines[0].text == "наша");
+        assert!(l.synced && l.exact && l.lines[0].text == "наша");
+        // Слишком другая длина: только текст. Немного другая: с подсветкой, но не точно.
         let l = pick(&t, &all[..1]).unwrap();
         assert!(!l.synced && l.lines[0].text == "a");
+        let l = pick(&t, &[f("Группа крови", 272.0, "d", "[00:01.00]близкая")]).unwrap();
+        assert!(l.synced && !l.exact);
         assert_eq!(pick(&t, &all[2..]), None);
     }
 }

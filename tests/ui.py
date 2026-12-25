@@ -63,16 +63,34 @@ try:
     time.sleep(5); check("после перехода играет один", js("return [S.index, !!engine.fading, engine.old.paused, !engine.a.paused]"), [i + 1, False, True, True])
     n = js("return S.queue.length"); js("const l=document.querySelector('#next-list'); l.scrollTop=l.scrollHeight"); time.sleep(1)
     check("очередь растёт при прокрутке", js(f"return S.queue.length>{n} && document.querySelectorAll('#next-list .track').length===S.queue.length"), True)
-    js("""words.cache.set(current().id,{synced:true,lines:['Первая строка','Вторая строка','Третья строка','Четвёртая строка','Пятая строка','Шестая строка','Седьмая строка'].map((text,i)=>({at:i*3,text}))});
+    js("""words.cache.set(current().id,{synced:true,exact:true,lines:['Первая строка','Вторая строка','Третья строка','Четвёртая строка','Пятая строка','Шестая строка','Седьмая строка'].map((text,i)=>({at:i*3,text}))});
       engine.seek(9.2); document.querySelector('#words').click()"""); time.sleep(1.2); shot("lyrics")
     check("поётся нужная строка", js("return document.querySelector('#lyrics p.on').textContent"), "Четвёртая строка")
     js("document.querySelectorAll('#lyrics p')[1].click()"); time.sleep(.6)
     check("нажатие на строку перематывает", js("return [document.querySelector('#lyrics p.on').textContent, Math.floor(play.pos)]"), ["Вторая строка", 3])
-    js("document.querySelector('#words').click()")
+    js("words.touched=0; engine.toggle(); engine.seek(4); clock={pos:4,at:performance.now()}; document.querySelector('#later').click(); document.querySelector('#later').click(); document.querySelector('#later').click()"); time.sleep(.5)
+    check("сдвиг строк", js("return [document.querySelector('#lyrics p.on').textContent, document.querySelector('#shift span').textContent]"), ["Первая строка", "+1.5 с"])
+    js("document.querySelectorAll('#lyrics p')[2].textContent='Очень длинная строка песни, которая обязательно займёт на телефоне несколько строчек подряд'; words.now=-2; engine.seek(8); clock={pos:8,at:performance.now()}"); time.sleep(.9); shot("lyrics-long")
+    check("строка не обрезается", js("const b=document.querySelector('#lyrics').getBoundingClientRect();return [...document.querySelectorAll('#lyrics p')].every(p=>{const r=document.createRange();r.selectNodeContents(p);const x=r.getBoundingClientRect();return x.left>=b.left+8&&x.right<=b.right-8})"), True)
+    js("engine.toggle(); document.querySelector('#words').click()")
     check("громкость выравнивается", js("return [gainFor(0),gainFor(6),gainFor(-4),gainFor(-20)].map(x=>+x.toFixed(2)).join()"), "0.63,0.32,1,1")
     js("closePlayer()"); time.sleep(.8); shot("mini")
     check("кнопки свёрнутого плеера", js("return [...document.querySelectorAll('#bar button')].filter(b=>b.offsetWidth).map(b=>b.id).join()"), "open,prev,play,next,fav")
     for tab in ("search", "more"): js(f"go('{tab}')"); time.sleep(.7); shot(tab)
+    OVERLAP = """const v=[...document.querySelectorAll('#bar button,#bar input,#bar .time,#bar #cover,#bar #lyrics')].filter(e=>e.offsetWidth&&!e.closest('#next-list')&&!e.closest('#shift')&&e.id!=='open'&&e.id!=='close');
+      const r=v.map(e=>[e.id||e.className,e.getBoundingClientRect()]),bad=[];
+      for(let i=0;i<r.length;i++)for(let j=i+1;j<r.length;j++){const a=r[i][1],b=r[j][1];if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1)bad.push(r[i][0]+'/'+r[j][0])}
+      return bad.join()"""
+    bad = []
+    for w, h in [(1250, 800), (1190, 700), (1170, 640), (1000, 800), (910, 560), (890, 700), (725, 600), (600, 500), (360, 600)]:
+        rq("POST", P + "/window/rect", {"width": w, "height": h}); time.sleep(.45)
+        real = js("return innerWidth+'x'+innerHeight"); o = js(OVERLAP)
+        if o: bad.append(f"{real} свёрнут: {o}")
+        js("document.querySelector('#bar').classList.add('full')"); time.sleep(.1); o = js(OVERLAP); js("document.querySelector('#bar').classList.remove('full')")
+        if o: bad.append(f"{real} развёрнут: {o}")
+        if w == 1000: shot("middle")
+    check("кнопки не наезжают друг на друга", bad, [])
+    rq("POST", P + "/window/rect", {"width": 390, "height": 800}); time.sleep(.6)
     js("go('lists'); S.list='1'; draw()")
     check("кнопка «Назад»", js("return [1,2,3,4].map(()=>[goBack(),S.tab].join())"), ["true,lists", "true,more", "true,wave", "false,wave"])
     time.sleep(.8)

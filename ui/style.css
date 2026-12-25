@@ -146,10 +146,16 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px;
 #bar:not(.full) #lyrics { display: none; }
 #lyrics { grid-area: words; position: relative; height: 44vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; text-align: center;
   -webkit-mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(transparent, #000 12%, #000 88%, transparent); }
-#lyrics p { max-width: none; margin: 0; padding: 7px 4px; font-size: 19px; font-weight: 600; line-height: 1.35; color: rgb(255 255 255 / .8); }
+#lyrics p { max-width: none; margin: 0; padding: 7px 22px; overflow-wrap: break-word; font-size: 19px; font-weight: 600; line-height: 1.35; color: rgb(255 255 255 / .8); }
 #lyrics .note { padding-top: 18vh; color: var(--dim); font-weight: 400; font-size: 16px; }
-#lyrics.synced p:not(.note) { color: rgb(255 255 255 / .38); cursor: pointer; transition: color .3s, transform .3s; }
-#lyrics.synced p.on { color: #fff; transform: scale(1.07); text-shadow: 0 0 22px rgb(176 134 255 / .9); }
+#lyrics.synced p:not(.note) { color: rgb(255 255 255 / .38); cursor: pointer; transform: scale(.94); transition: color .3s, transform .3s; }
+#lyrics.synced p.on:not(.note) { color: #fff; transform: none; text-shadow: 0 0 22px rgb(176 134 255 / .9); }
+#lyrics .hint { color: var(--dim); font-weight: 400; font-size: 13px; padding: 5vh 22px 14px; }
+#lyrics.synced { margin-bottom: 26px; }
+#shift { grid-area: words; align-self: end; justify-self: center; z-index: 1; display: flex; align-items: center; gap: 4px; margin-bottom: -8px; color: var(--dim); font-size: 13px; }
+#shift span { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+#shift button { padding: 5px 12px; border-radius: 99px; background: rgb(255 255 255 / .09); color: var(--text); }
+#bar:not(.full) #shift { display: none; }
 #lyrics.synced::before, #lyrics.synced::after { content: ""; display: block; height: 18vh; }
 #bar.full.words { grid: "close" auto "words" auto "now" auto "seek" auto "time" auto "controls" auto "extra" auto "next" auto / minmax(0, 1fr); }
 #bar.full.words #cover { display: none; }
@@ -193,16 +199,20 @@ dialog .field { width: 100%; margin-bottom: 8px; text-align: center; }
   .track .now:hover, #open:hover { background: none; }
 }
 
-@media (min-width: 721px) {
+/* Окно средней ширины: редкие кнопки остаются в развёрнутом плеере, чтобы не наезжать на время */
+@media (min-width: 901px) and (max-width: 1180px) {
+  #bar:not(.full) :is(#words, #dislike, #download) { display: none; }
+}
+@media (min-width: 901px) {
   /* На широком экране список стоит справа от плеера */
-  #bar.full { max-width: none; column-gap: 6vw; padding-inline: 6vw; align-content: center; overflow: hidden;
+  #bar.full { max-width: none; column-gap: 6vw; padding-inline: 6vw; align-content: safe center; overflow-y: auto;
     grid: "close close" auto "now next" auto "seek next" auto "time next" auto "controls next" auto "extra next" auto / minmax(0, 1fr) minmax(0, 1fr); }
   #bar.full.words { grid: "close close" auto "words next" auto "now next" auto "seek next" auto "time next" auto "controls next" auto "extra next" auto / minmax(0, 1fr) minmax(0, 1fr); }
   #bar.full #upnext { display: flex; flex-direction: column; height: 0; min-height: 100%; }
   #next-list { flex: 1; max-height: none; scrollbar-width: thin; scrollbar-color: rgb(195 166 255 / .35) transparent; }
   #bar.full #close { position: static; }
 }
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   /* Блок очереди шире кнопок, чтобы названиям хватало места */
   #bar.full #upnext { margin: 4px -12px 0; }
   #view { padding: calc(18px + var(--top)) 14px calc(190px + var(--bottom));

@@ -15,6 +15,8 @@ const S = {
   fade: 5,
   // Одинаковая громкость треков.
   level: true,
+  // Ручной сдвиг строк текста: трек -> секунды.
+  shifts: {},
   // Искать ли новые версии и о какой уже сказали.
   updates: true, toldVersion: "",
 };
@@ -49,8 +51,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (Sync.stamp(S.sync, S) | statsChanged()) syncSoon();
-    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level } = S;
-    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level } })
+    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts } = S;
+    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts } })
       .catch((e) => toast("Не удалось сохранить: " + e));
   }, 400);
 }
@@ -246,6 +248,7 @@ class WebEngine {
     play = {
       playing: !a.paused, waiting: !a.paused && a.readyState < 3, pos: a.currentTime,
       dur: Number.isFinite(a.duration) ? a.duration : current()?.duration || 0,
+      real: Number.isFinite(a.duration) ? current()?.id : null,
     };
     drawBar();
   }
@@ -336,7 +339,7 @@ class AndroidEngine {
   async poll() {
     const s = await invoke("native", { command: "state", args: {} }).catch(() => null);
     if (!s || !s.count) return;
-    play = { playing: s.playing, waiting: s.waiting, pos: s.pos / 1000, dur: s.dur > 0 ? s.dur / 1000 : current()?.duration || 0 };
+    play = { playing: s.playing, waiting: s.waiting, pos: s.pos / 1000, dur: s.dur > 0 ? s.dur / 1000 : current()?.duration || 0, real: s.dur > 0 ? s.id : null };
     // Номер верен, только если очередь в плеере уже совпадает с нашей.
     if (s.index !== S.index && S.queue[s.index]?.id === s.id) { S.index = s.index; changed(); }
     if (s.errors > this.lastError) failed();
@@ -988,6 +991,7 @@ $("#words").onclick = () => {
   $("#bar").classList.toggle("words", words.on);
   $("#words").classList.toggle("on", words.on);
   $("#lyrics").hidden = !words.on;
+  $("#shift").hidden = !words.on || !words.synced;
   if (!words.on) return;
   $("#bar").scrollTo({ top: 0, behavior: "smooth" });
   animate($("#lyrics"), [{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], 320);
@@ -999,10 +1003,14 @@ async function loadWords() {
   if (!t || words.id === t.id) return;
   Object.assign(words, { id: t.id, lines: [], synced: false, now: -1 });
   const note = (text) => { box.replaceChildren(el("p", { className: "note", textContent: text })); box.scrollTop = 0; };
+  $("#shift").hidden = true;
   let found = words.cache.get(t.id);
   if (found === undefined) {
     note("Ищу текст…");
-    try { found = await invoke("lyrics", { track: t }); } catch (e) {
+    // Вместо трека может играть перезалив другой длины: ждём, пока плеер узнает настоящую.
+    for (let i = 0; i < 30 && play.real !== t.id && words.id === t.id; i++) await new Promise((r) => setTimeout(r, 100));
+    const duration = play.real === t.id ? Math.round(play.dur) : t.duration;
+    try { found = await invoke("lyrics", { track: { ...t, duration } }); } catch (e) {
       if (words.id === t.id) { note(String(e)); words.id = null; }
       return;
     }
@@ -1012,9 +1020,11 @@ async function loadWords() {
   if (!found) return note("Текста этой песни нет в базе");
   Object.assign(words, { lines: found.lines, synced: found.synced });
   box.classList.toggle("synced", found.synced);
-  box.replaceChildren(...found.lines.map((l) => el("p", {
+  $("#shift").hidden = !found.synced;
+  drawShift();
+  box.replaceChildren(...(found.synced ? [] : [el("p", { className: "hint", textContent: "Без подсветки: в базе нет времени строк" })]), ...found.lines.map((l) => el("p", {
     textContent: l.text || (found.synced ? "♪" : "\u00a0"),
-    onclick: found.synced ? () => { words.touched = 0; engine.seek(l.at); clock = { pos: l.at, at: performance.now() }; } : null,
+    onclick: found.synced ? () => { words.touched = 0; const at = Math.max(0, l.at + (S.shifts[t.id] || 0)); engine.seek(at); clock = { pos: at, at: performance.now() }; } : null,
   })));
   box.scrollTop = 0;
 }
@@ -1022,7 +1032,8 @@ async function loadWords() {
 function followWords() {
   if (!words.on || !words.synced || document.hidden || !$("#bar").classList.contains("full")) return;
   const pos = clock.pos + (play.playing && !play.waiting ? Math.min(1, (performance.now() - clock.at) / 1000) : 0);
-  let i = words.lines.findIndex((l) => l.at > pos + 0.15);
+  const shift = S.shifts[words.id] || 0;
+  let i = words.lines.findIndex((l) => l.at + shift > pos + 0.15);
   i = (i < 0 ? words.lines.length : i) - 1;
   if (i === words.now) return;
   words.now = i;
@@ -1033,6 +1044,19 @@ function followWords() {
   const p = box.children[Math.max(0, i)];
   if (p) box.scrollTo({ top: p.offsetTop - box.clientHeight / 2 + p.offsetHeight / 2, behavior: calm.matches ? "instant" : "smooth" });
 }
+/** Сдвигает строки: `sec` больше нуля — подсвечивать позже. */
+function shiftWords(sec) {
+  const v = Math.round(((S.shifts[words.id] || 0) + sec) * 2) / 2;
+  if (v) S.shifts[words.id] = v; else delete S.shifts[words.id];
+  words.now = -2; words.touched = 0;
+  save(); drawShift(); followWords();
+}
+function drawShift() {
+  const v = S.shifts[words.id] || 0;
+  $("#shift span").textContent = v ? `${v > 0 ? "+" : "−"}${Math.abs(v)} с` : "строки";
+}
+$("#later").onclick = () => shiftWords(0.5);
+$("#earlier").onclick = () => shiftWords(-0.5);
 setInterval(followWords, 100);
 for (const e of ["wheel", "touchmove"]) $("#lyrics").addEventListener(e, () => { words.touched = performance.now(); }, { passive: true });
 
