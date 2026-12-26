@@ -809,14 +809,14 @@ function openTune() {
       b.append(name);
       return b;
     };
-    const top = box.scrollTop;
+    const top = box.querySelector(".body")?.scrollTop || 0;
     box.replaceChildren(
       el("header", {}, el("h1", { textContent: "Настроить волну" }),
         el("button", { title: "Сбросить", onclick: () => { Object.assign(pick, { mode: "mix", mood: "", activity: "", lang: "" }); show(); } }, icon("reset")),
         el("button", { title: "Закрыть", onclick: () => tune.close() }, icon("close"))),
-      ...Object.entries(TUNE).flatMap(([field, [title, list]]) => [el("h3", { textContent: title }), el("div", { className: "opts " + field }, ...list.map((o) => button(field, ...o)))]),
+      el("div", { className: "body" }, ...Object.entries(TUNE).flatMap(([field, [title, list]]) => [el("h3", { textContent: title }), el("div", { className: "opts " + field }, ...list.map((o) => button(field, ...o)))])),
       el("button", { className: "btn main", textContent: "Слушать", onclick: () => { play = true; tune.close(); } }));
-    box.scrollTop = top;
+    box.querySelector(".body").scrollTop = top;
   };
   show();
   tune.replaceChildren(box);

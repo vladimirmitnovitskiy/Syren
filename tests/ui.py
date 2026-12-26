@@ -132,6 +132,17 @@ try:
     tap = lambda name: js(f"[...document.querySelectorAll('#tune button')].find(b=>b.textContent==='{name}').click()")
     tap("Работаю"); tap("Спокойное"); tap("Русский"); time.sleep(.4); shot("tune")
     check("окно настройки помещается", js("const r=document.querySelector('#tune').getBoundingClientRect(),q=[...document.querySelectorAll('#tune .opts button')];return [r.left>=0,r.right<=innerWidth,r.bottom<=innerHeight+1,q.every(b=>b.scrollWidth<=b.clientWidth+1),document.querySelectorAll('#tune .on').length]"), [True, True, True, True, 3])
+    REACH = """const b=document.querySelector('#tune .btn.main'),r=b.getBoundingClientRect(),hit=(x,y)=>document.elementFromPoint(x,y)===b;
+      const c=document.querySelector('#tune header button:last-child'),q=c.getBoundingClientRect();
+      const l=document.querySelector('#tune .lang').lastChild; l.scrollIntoView({block:'nearest'}); const t=l.getBoundingClientRect();
+      return hit(r.left+r.width/2,r.top+6)&&hit(r.left+r.width/2,r.bottom-6)&&r.bottom<=innerHeight&&c.contains(document.elementFromPoint(q.left+q.width/2,q.top+q.height/2))&&l.contains(document.elementFromPoint(t.left+t.width/2,t.top+t.height/2))"""
+    bad = []
+    for w, h in [(390, 800), (360, 600), (600, 500), (1000, 620), (1250, 800)]:
+        rq("POST", P + "/window/rect", {"width": w, "height": h}); time.sleep(.5)
+        if not js(REACH): bad.append(js("return innerWidth+'x'+innerHeight"))
+        if w in (360, 1250): shot(f"tune-{w}")
+    check("в окне настройки всё можно нажать", bad, [])
+    rq("POST", P + "/window/rect", {"width": 390, "height": 800}); time.sleep(.6)
     was = js("return current().id"); js("tune.close()"); time.sleep(.6)
     check("настройка меняет только следующее", js(f"return [current().id==='{was}', S.wave.activity, S.wave.mood, S.wave.lang, S.wave.on, S.queue.length>S.index+1, document.querySelector('#wave p').textContent]"), [True, "focus", "calm", "ru", True, True, "Работаю · Спокойное · Русский"])
     js("openTune()"); time.sleep(.4); js("document.querySelector('#tune header button').click()"); tap("Популярное"); tap("Слушать"); time.sleep(1.2)
