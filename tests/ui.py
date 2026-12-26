@@ -22,6 +22,12 @@ class Files(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 
 
+def pixels(path, points):
+    """Яркость точек снимка."""
+    out = subprocess.run(["magick", path, "-colorspace", "Gray", "-format", " ".join("%%[fx:int(100*p{%d,%d})]" % p for p in points), "info:"], capture_output=True, text=True).stdout
+    return [int(x) for x in out.split()]
+
+
 def check(name, got, want):
     ok = got == want
     print(("ok   " if ok else "СБОЙ ") + name + ("" if ok else f": {got!r}, ожидалось {want!r}"))
@@ -86,16 +92,35 @@ try:
     check("эквалайзер в плеере", js("return [document.querySelectorAll('#eqpanel .band').length, document.querySelector('#eqpanel .chip.on').textContent, document.querySelector('#cover').offsetWidth]"), [10, "Хип-хоп", 0])
     js("document.querySelector('#eqpanel .band').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}))")
     check("свой набор", js("return [S.eq.preset, S.eq.gains[0], document.querySelectorAll('#eqpanel .chip.on').length]"), ["", 6.5, 0])
-    js("document.querySelector('#eq-open').click(); go('wave')"); time.sleep(.8); shot("mood")
-    IN = "const b=document.querySelector('#wheel'),r=b.getBoundingClientRect(),v=[...b.children].filter(e=>{const q=e.getBoundingClientRect();return q.top>=r.top-1&&q.bottom<=r.bottom+1});"
-    check("дуга выгнута", js(IN + "const x=v.map(e=>e.getBoundingClientRect().left),m=Math.min(...x);return [v.length>=3, x[0]>m+5, x.at(-1)>m+5]"), [True, True, True])
-    # Крутим далеко в обе стороны: пустоты быть не должно.
-    far = []
-    for d in (1500, 1500, 1500, -1500, -1500, -1500, -1500, -1500):
-        js(f"document.querySelector('#wheel').scrollTop+={d}"); time.sleep(.35); far.append(js(IN + "return v.length>=3"))
-    check("дуга крутится по кругу", all(far), True)
+    js("document.querySelector('#eq-open').click(); closePlayer()"); time.sleep(.6); js("go('wave')"); time.sleep(.8); shot("mood")
+    IN = """const b=document.querySelector('#wheel'),r=b.getBoundingClientRect(),v=[...b.children].filter(e=>{const q=e.getBoundingClientRect();return q.right>r.left+20&&q.left<r.right-20&&q.bottom>r.top+20&&q.top<r.bottom-20});"""
+    check("экран играющей волны", js("return [document.querySelector('#now-name').textContent===current().artist, document.querySelector('#now-title').textContent===current().title, document.querySelector('#bar').offsetHeight, document.querySelector('#wheel').className]"), [True, True, 0, "flat"])
+    check("фон из обложки", js("return [document.querySelectorAll('#glow canvas.on').length, +getComputedStyle(document.querySelector('#glow canvas.on')).opacity>0.9]"), [1, True])
+    edge = pixels(D + "/mood.png", [(3, 90), (30, 90), (360, 90), (387, 90)])
+    check("фон виден и без тёмной каймы", min(edge) > 25 and abs(edge[0] - edge[1]) < 15 and abs(edge[2] - edge[3]) < 15 or edge, True)
+    check("имя крупное", js("return parseFloat(getComputedStyle(document.querySelector('#now-name span')).fontSize)>40"), True)
+    check("ничего не вылезает за экран", js("return [...document.querySelectorAll('#now-name,#now-row,#now-cover')].every(e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&e.scrollWidth<=e.clientWidth+1})"), True)
+    spin = lambda: [js(f"wheel.at+={d}; return 1") and (time.sleep(.35) or js(IN + "return v.length>=3")) for d in (1500, 1500, 1500, -1500, -1500, -1500, -1500, -1500)]
+    check("карточки крутятся по кругу", all(spin()), True)
     js("[...document.querySelectorAll('#wheel button')].find(b=>b.dataset.key==='sad').click()"); time.sleep(1.2); shot("sad")
-    check("настроение включается нажатием", js("return [S.wave.on, S.wave.mood, document.querySelector('#wave h1').textContent, document.querySelector('#wheel .on').dataset.key, S.queue.length>5]"), [True, "sad", "Грустное", "sad", True])
+    check("настроение включается нажатием", js("return [S.wave.on, S.wave.mood, document.querySelector('#now-wave').textContent, document.querySelector('#wheel .on').dataset.key, S.queue.length>5]"), [True, "sad", "Грустное", "sad", True])
+    check("выбранное встаёт в середину", js("const b=document.querySelector('#wheel'),m=b.clientWidth/2;return [...b.querySelectorAll('.on')].some(e=>{const r=e.getBoundingClientRect();return Math.abs((r.left+r.right)/2-m)<12})"), True)
+    js("const t=S.queue[S.index]; t.artist='Miyagi & Andy Panda feat. Очень Длинное Имя'; t.title='Название песни, которое никак не помещается в строку'; document.querySelector('#now').dataset.id='x'; drawNow()"); time.sleep(.7); shot("long")
+    check("длинные имена помещаются", js("const n=document.querySelector('#now-name'),r=n.getBoundingClientRect(),c=document.querySelector('#now-wave').getBoundingClientRect();s=n.firstChild.getBoundingClientRect();return [s.width<=r.width+1, s.top>=c.bottom-1, s.bottom<=document.querySelector('#now-cover').getBoundingClientRect().top+1]"), [True, True, True])
+    js("S.wave.on=false; draw()"); time.sleep(.5); shot("idle")
+    check("без волны видны шар и плеер", js("return [!!document.querySelector('#wave-play'), document.querySelector('#bar').offsetHeight>0]"), [True, True]); js("S.wave.on=true; draw()")
+    # На широком экране остаётся вертикальная дуга.
+    rq("POST", P + "/window/rect", {"width": 1250, "height": 800}); time.sleep(.8)
+    js("openPlayer(); openPanel('eq')"); time.sleep(.7); shot("eq-wide")
+    check("наборы эквалайзера на ПК видны целиком", js("const p=document.querySelector('#eqpanel').getBoundingClientRect();return [...document.querySelectorAll('#eqpanel .chip')].every(c=>{const r=c.getBoundingClientRect();return r.left>=p.left-1&&r.right<=p.right+1})"), True)
+    js("closePlayer()"); time.sleep(.8)
+    js("document.querySelector('#eq-open').click()"); time.sleep(.6); one = js("return [document.querySelector('#bar').className, document.querySelectorAll('#eqpanel .band').length]")
+    js("document.querySelector('#close').click()"); time.sleep(.8); two = js("return [document.querySelector('#bar').className, document.querySelector('#eq-open').className]")
+    js("document.querySelector('#words').click()"); time.sleep(.6); js("document.querySelector('#close').click()"); time.sleep(.8); three = js("return [document.querySelector('#words').className, words.on]")
+    check("свёрнутый плеер не помнит открытую панель", [one, two, three], [["full panel", 10], ["", ""], ["", False]])
+    check("на ПК вертикальная дуга", js(IN + "const x=v.map(e=>e.getBoundingClientRect().left);return [b.className, x[0]>Math.min(...x)+5, !!document.querySelector('#now')]"), ["", True, False])
+    check("дуга крутится по кругу", all(spin()), True)
+    rq("POST", P + "/window/rect", {"width": 390, "height": 800}); time.sleep(.8)
     js("openPlayer()"); time.sleep(.6)
     js("engine.seek(20)"); time.sleep(.5); i = js("return S.index")
     time.sleep(6.3); mid = js("return [S.index, !!engine.fading, !engine.old.paused, !engine.a.paused, engine.old.currentTime>25, engine.a.currentTime<4]")
@@ -114,7 +139,7 @@ try:
     check("строка не обрезается", js("const b=document.querySelector('#lyrics').getBoundingClientRect();return [...document.querySelectorAll('#lyrics p')].every(p=>{const r=document.createRange();r.selectNodeContents(p);const x=r.getBoundingClientRect();return x.left>=b.left+8&&x.right<=b.right-8})"), True)
     js("engine.toggle(); document.querySelector('#words').click()")
     check("громкость выравнивается", js("return [gainFor(0),gainFor(6),gainFor(-4),gainFor(-20)].map(x=>+x.toFixed(2)).join()"), "0.63,0.32,1,1")
-    js("closePlayer()"); time.sleep(.8); shot("mini")
+    js("closePlayer()"); time.sleep(.8); js("go('more')"); time.sleep(.5); shot("mini")
     check("кнопки свёрнутого плеера", js("return [...document.querySelectorAll('#bar button')].filter(b=>b.offsetWidth).map(b=>b.id).join()"), "open,prev,play,next,fav")
     for tab in ("search", "more"): js(f"go('{tab}')"); time.sleep(.7); shot(tab)
     OVERLAP = """const v=[...document.querySelectorAll('#bar button,#bar input,#bar .time,#bar #cover,#bar #lyrics')].filter(e=>e.offsetWidth&&!e.closest('#next-list')&&!e.closest('#shift')&&e.id!=='open'&&e.id!=='close');
@@ -129,9 +154,11 @@ try:
         js("document.querySelector('#bar').classList.add('full')"); time.sleep(.1); o = js(OVERLAP); js("document.querySelector('#bar').classList.remove('full')")
         if o: bad.append(f"{real} развёрнут: {o}")
         js("go('wave')"); time.sleep(.25)
-        o = js("const a=document.querySelector('.wave-page').getBoundingClientRect(),b=document.querySelector('#bar').getBoundingClientRect(),w=document.querySelector('#wheel').clientHeight;return a.bottom>b.top+2?'волна под плеером':w<110?'дуга сжата '+w:''")
+        o = js("""const q=s=>document.querySelector(s),rc=s=>q(s).getBoundingClientRect(),low=q('#bar').offsetHeight?rc('#bar').top:narrow.matches?rc('#nav').top:innerHeight,w=rc('#wheel');
+          if (w.bottom>low+30) return 'настройки волны под панелью'; if (q('#wheel').clientHeight<110) return 'настройки волны сжаты';
+          const parts=[...document.querySelectorAll('#now > *,#wheel')].filter(e=>e.offsetHeight).map(e=>(e.id==='now-name'?e.firstChild:e).getBoundingClientRect()); return parts.some((r,i)=>i&&r.top<parts[i-1].bottom-1)?'части волны наезжают':''""")
         if o: bad.append(f"{real}: {o}")
-        if w in (1250, 360): shot(f"wave-{w}")
+        if w in (1250, 600, 360): shot(f"wave-{w}")
         if w == 1000: shot("middle")
     check("кнопки не наезжают друг на друга", bad, [])
     rq("POST", P + "/window/rect", {"width": 390, "height": 800}); time.sleep(.6)

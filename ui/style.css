@@ -20,12 +20,23 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 
 /* Фон: размытая обложка и сиреневые пятна */
 #glow { position: fixed; inset: 0; overflow: hidden; z-index: -1; }
-#glow img { position: absolute; inset: -12%; width: 124%; height: 124%; object-fit: cover; filter: blur(30px); opacity: 0; transition: opacity .9s ease; }
-#glow img.on { opacity: .13; }
-.on-wave #glow img.on { opacity: .8; }
+#glow canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .9s ease; }
+#glow canvas.on { opacity: .13; }
+.on-wave #glow canvas.on { opacity: .8; }
 /* На «Волне» фон — сама обложка; затемнение сохраняет текст читаемым */
 #glow::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgb(13 10 22 / .3), rgb(13 10 22 / .5) 45%, rgb(13 10 22 / .82)); opacity: 0; transition: opacity .6s; }
 .on-wave #glow::after { opacity: 1; }
+/* Световые нити поверх обложки */
+.silk { position: absolute; inset: -14%; width: 128%; height: 128%; opacity: 0; filter: blur(7px); transition: opacity .8s; }
+.silk path { fill: none; stroke: #fff; stroke-width: 7; }
+.silk + .silk { filter: blur(20px); }
+.silk + .silk path { stroke-width: 20; }
+/* Движение включаем только на волне: в остальных разделах нитей не видно */
+.now .silk { opacity: .3; animation: silk 19s ease-in-out infinite alternate; }
+.now .silk + .silk { opacity: .36; animation: silk 27s ease-in-out infinite alternate-reverse; }
+@keyframes silk { from { transform: rotate(-7deg) scale(1.04); } to { transform: rotate(9deg) scale(1.22) translate(3%, -3%); } }
+.now #glow canvas.on { opacity: 1; filter: saturate(1.6) brightness(1.06); }
+.now #glow::after { background: linear-gradient(180deg, rgb(8 5 16 / .12), rgb(8 5 16 / .12) 36%, rgb(8 5 16 / .84) 70%, #08050f 88%); }
 .on-wave #wave p { color: rgb(255 255 255 / .82); }
 .on-wave #wave .chip:not(.on) { color: #fff; background: rgb(20 12 36 / .4); }
 #glow i { position: absolute; width: 75vmax; height: 75vmax; border-radius: 50%; background: radial-gradient(closest-side, rgb(143 98 245 / .48), transparent); left: -28vmax; top: -34vmax; }
@@ -89,10 +100,15 @@ input[type=checkbox] { accent-color: var(--lilac); width: 18px; height: 18px; }
 #eqpanel { grid-area: words; min-width: 0; }
 #bar:not(.full) #eqpanel { display: none; }
 #eqpanel .row { margin-bottom: 10px; }
-#eqpanel .presets { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -26px 10px; padding: 4px 26px 8px; }
 #eqpanel .chip { flex: none; padding: 7px 14px; font-size: 14px; }
 #eqpanel .bands { margin: 0 -8px; padding: 12px 6px 10px; max-width: none; }
-#eqpanel .slot { height: max(90px, calc(44vh - 175px)); }
+#eqpanel .slot { height: max(90px, calc(44vh - 200px)); }
+@media (max-width: 900px) {
+  /* На телефоне наборы в одну строку: она листается и мягко гаснет у края */
+  #eqpanel .presets { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: -14px -26px -6px; padding: 20px 34px 22px 26px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 26px calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, transparent, #000 26px calc(100% - 44px), transparent); }
+  #eqpanel .slot { height: max(90px, calc(44vh - 175px)); }
+}
 
 /* Исполнители и альбомы */
 h2 { font-size: 18px; margin: 28px 0 12px; text-align: center; }
@@ -204,6 +220,41 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px;
 #wheel i { font-size: 13px; font-style: normal; color: rgb(255 255 255 / .6); }
 #wheel .on b { color: #d9c5ff; text-shadow: 0 0 18px rgb(176 134 255 / .9); }
 #wheel .on :is(svg, img) { scale: 1.16; }
+/* Карточки настроений на телефоне: цветной купол, который тает книзу */
+#wheel.flat { --item: 122px; flex: none; display: flex; width: 100%; height: 196px; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; }
+#wheel.flat button { position: relative; flex: none; flex-direction: column; justify-content: flex-start; gap: 6px; width: var(--item); height: 100%; margin: 0; padding: 14px 10px 0; text-align: center; border-radius: 0; opacity: 1; isolation: isolate; transform-origin: 50% 130%; }
+#wheel.flat button:not(.plain)::before { content: ""; position: absolute; z-index: -1; inset: 40px -7px 0; border-radius: 54% 46% 0 0 / 74px 62px 0 0;
+  background: linear-gradient(178deg, color-mix(in srgb, var(--c) 78%, #fff), var(--c) 26%, color-mix(in srgb, var(--c) 80%, transparent) 46%, color-mix(in srgb, var(--c) 24%, transparent) 68%, transparent 86%);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 4% 96%, transparent); mask-image: linear-gradient(90deg, transparent, #000 4% 96%, transparent); transition: filter .3s; }
+#wheel.flat :is(svg, img) { width: 52px; height: 52px; }
+#wheel.flat svg { filter: drop-shadow(0 3px 9px rgb(0 0 0 / .35)); }
+#wheel.flat span { width: 100%; }
+#wheel.flat b { font-size: 14px; line-height: 1.25; white-space: normal; overflow: visible; margin: 0; padding: 0; text-shadow: 0 1px 6px rgb(0 0 0 / .35); }
+#wheel.flat i { display: none; }
+#wheel.flat .plain b { color: #d9c5ff; }
+#wheel.flat .on b { color: #fff; }
+#wheel.flat .on::before { filter: brightness(1.25) saturate(1.2); }
+
+/* Играющая волна на телефоне */
+#now { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; padding: 0 22px; }
+#now-wave { padding-top: 20px; font-size: 19px; font-weight: 800; color: #d9c5ff; text-shadow: 0 0 18px rgb(176 134 255 / .7); }
+#now-name { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; align-content: center; text-align: center; overflow: visible; font-weight: 900; line-height: 1; letter-spacing: -.035em; color: #fff; text-shadow: 0 4px 34px rgb(0 0 0 / .28); }
+#now-name span { display: block; max-width: 100%; }
+#now-cover { display: flex; align-items: center; justify-content: center; gap: 24px; margin-bottom: 16px; }
+#now-cover button { padding: 8px; }
+#now-cover img { display: block; width: 122px; height: 122px; object-fit: cover; border-radius: 16px; background: linear-gradient(135deg, #4a3a70, #241a3a); box-shadow: 0 14px 44px rgb(0 0 0 / .42); }
+#now-cover svg { width: 28px; height: 28px; }
+#now-row { display: flex; gap: 8px; width: 100%; max-width: 480px; height: 64px; margin-bottom: 8px; }
+#now-row button { height: 100%; border: 0; background: rgb(255 255 255 / .17); }
+#now-play, #now-fav { flex: none; width: 64px; border-radius: 50%; display: grid; place-items: center; }
+#now-row svg { width: 26px; height: 26px; }
+#now-play.wait svg { animation: pulse .8s infinite alternate; }
+#now-fav.on { color: #e4d5ff; }
+#now-fav.on svg { fill: currentColor; }
+#now-title { flex: 1; min-width: 0; border-radius: 99px; padding: 0 20px; font-size: 17px; font-weight: 700; }
+#now-row #now-title { background: linear-gradient(rgb(255 255 255 / .2), rgb(255 255 255 / .2)) 0 / var(--p, 0%) 100% no-repeat, rgb(255 255 255 / .17); overflow: hidden; }
+#now-title span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
 #wave { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 #view > #wave { padding-top: max(24px, 9vh); }
 #wave h1 { margin: 52px 0 6px; font-size: 32px; }
@@ -271,19 +322,18 @@ dialog .field { width: 100%; margin-bottom: 8px; text-align: center; }
   #nav [data-tab=wave] svg { position: absolute; top: -26px; left: 50%; margin-left: -29px; width: 58px; height: 58px; padding: 16px; border-radius: 50%; background: var(--grad); color: var(--ink); box-shadow: 0 0 22px rgb(168 125 255 / .5); filter: none; transition: box-shadow .35s, transform .35s cubic-bezier(.2, .85, .25, 1.3); }
   #nav [data-tab=wave].on svg { transform: scale(1.08); box-shadow: 0 0 0 4px rgb(255 255 255 / .22), 0 0 40px rgb(190 155 255 / .95); }
 
-  /* На телефоне шар сверху, дуга под ним */
-  .wave-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: calc(100dvh - 214px - var(--top) - var(--bottom)); min-height: 0; }
-  .wave-page #wave { order: -1; padding-top: 26px; }
-  .wave-page #wave-play { width: min(150px, 21vh); height: min(150px, 21vh); }
-  .wave-page #wave-play svg { width: 50px; height: 50px; }
+  /* Волна на телефоне: сверху то, что играет, снизу карточки вбок */
+  .on-wave #view { padding: var(--top) 0 calc(96px + var(--bottom)); -webkit-mask-image: none; mask-image: none; overflow: hidden; display: flex; flex-direction: column; }
+  .on-wave:not(.now) #view { padding-bottom: calc(180px + var(--bottom)); }
+  .on-wave #view > #wave { padding: 9vh 14px 0; overflow-y: auto; }
+  .on-wave #view > form { padding: 0 14px; }
+  .now #bar:not(.full) { display: none; }
+  .wave-page { flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; }
+  .wave-page #wave { order: -1; flex: 1; min-height: 0; justify-content: center; padding: 20px 14px 0; }
+  .wave-page #wave-play { width: min(150px, 20vh); height: min(150px, 20vh); }
   .wave-page #wave-play::before { inset: -18px; }
   .wave-page #wave-play::after { inset: -32px; }
-  .wave-page #wave h1 { margin: 38px 0 2px; font-size: 25px; }
-  .wave-page #wave p { font-size: 14px; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  #wheel { --item: 64px; margin-top: 10px; }
-  #wheel button { gap: 16px; margin-left: 12%; width: 78%; }
-  #wheel svg, #wheel img { width: 40px; height: 40px; }
-  #wheel b { font-size: 16px; }
+  .wave-page #wave h1 { margin: 44px 0 2px; font-size: 28px; }
 
   #bar:not(.full) { left: var(--gap); right: var(--gap); bottom: calc(112px + var(--bottom)); grid: "now extra controls" auto / minmax(0, 1fr) auto auto; gap: 0 2px; padding: 5px 8px 5px 4px; }
   #bar:not(.full) :is(#seek, .time, #shuffle, #repeat, #dislike, #download, #words, #eq-open, #volume) { display: none; }
@@ -292,12 +342,13 @@ dialog .field { width: 100%; margin-bottom: 8px; text-align: center; }
   #bar:not(.full) #cover { width: 44px; height: 44px; }
   #bar:not(.full) #play { padding: 10px; }
 }
-/* Низкое окно: шар и дуга рядом, иначе дуге не остаётся места */
-@media (min-width: 480px) and (max-width: 900px) and (max-height: 640px) {
-  .wave-page { grid-template: minmax(0, 1fr) / minmax(0, 1.2fr) minmax(0, 1fr); }
-  .wave-page #wave { order: 1; padding-top: 0; }
-  .wave-page #wave-play { width: min(130px, 26vh); height: min(130px, 26vh); }
-  #wheel { margin-top: 0; }
+@media (max-width: 900px) and (max-height: 640px) {
+  #now-cover img { width: 78px; height: 78px; }
+  #wheel.flat { height: 158px; }
+  .wave-page #wave-play::before, .wave-page #wave-play::after { display: none; }
+  .wave-page #wave h1 { margin-top: 12px; font-size: 22px; }
+  .wave-page #wave p { display: none; }
 }
+@media (max-width: 900px) and (max-height: 540px) { #now-cover { display: none; } #now-wave { padding-top: 10px; } }
 .android #volume { display: none; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
