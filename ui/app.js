@@ -1339,7 +1339,11 @@ function warmUp() {
   const r = await invoke("init");
   base = r.base; S.loggedIn = r.loggedIn; isAndroid = r.android;
   S.saved = await invoke("downloads").catch(() => []);
-  Object.assign(S, r.library || {});
+  const saved = r.library || {};
+  // Прежние версии не знали новых настроек: недостающее берём из значений по умолчанию.
+  for (const k of ["wave", "eq", "banned"]) if (saved[k]) saved[k] = { ...S[k], ...saved[k] };
+  for (const k of Object.keys(saved)) if (saved[k] === null && k !== "sync") delete saved[k];
+  Object.assign(S, saved);
   $("#volume").value = S.volume; fill($("#volume"));
   document.body.classList.toggle("android", r.android);
   engine = r.android ? new AndroidEngine() : new WebEngine();

@@ -29,6 +29,8 @@ def check(name, got, want):
 
 
 SETUP = r"""
+// Дальше начинаем с чистого листа.
+S.wave.on=false; S.stats={}; S.sync=Sync.empty(); S.queue=[]; S.index=-1;
 window.errs=[]; window.onerror=(m)=>{errs.push(m)}; window.onunhandledrejection=(e)=>{errs.push(String(e.reason))};
 invoke('set_uncensored',{on:false}); S.updates=false; S.volume=0; engine.setVolume(); base='http://127.0.0.1:4598/tone.m4a?';
 const names=['Ночной город','Сиреневый туман','Последний поезд','Белый шум','Орбита','Полароид','Тихий океан','Неон'];
@@ -37,6 +39,13 @@ window.cat=Array.from({length:60},(_,i)=>({id:'r'+i,title:names[i%8],artist:'А�
 for(const t of cat) for(const k of ['','sad']) radios.set(t.id+k, cat);
 S.favs=cat.slice(0,6); S.lists=[{id:'1',name:'В дорогу',tracks:cat.slice(3,9)}]; S.results=cat.slice(0,20); save();
 """
+
+# Медиатека, сохранённая версией 1.0.0: обновление не должно ломать ни один экран.
+_t = {"id": "r1", "title": "Старая песня", "artist": "Артист", "duration": 200, "thumb": None}
+os.makedirs(D + "/data/io.syren.music", exist_ok=True)
+with open(D + "/data/io.syren.music/library.json", "w") as f:
+    json.dump({"queue": [_t], "index": 0, "repeat": "off", "radio": False, "volume": 0, "favs": [_t], "lists": [{"id": "1", "name": "Старый", "tracks": [_t]}],
+               "wave": {"on": True, "mode": "mix", "start": []}, "stats": {"r1": {"score": 1, "t": _t, "last": 1}}, "banned": {"tracks": [], "artists": []}, "uncensored": False, "versions": {}}, f)
 
 wd = subprocess.Popen(["WebKitWebDriver", "--port=4599"], env=env)
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 4598), functools.partial(Files, directory=D))
@@ -52,7 +61,12 @@ try:
     def shot(name):
         with open(f"{D}/{name}.png", "wb") as f: f.write(base64.b64decode(rq("GET", P + "/screenshot")))
 
-    time.sleep(2); js(SETUP); time.sleep(1)
+    time.sleep(2)
+    broken = js("""const bad=[]; for (const t of [...Object.keys(views)].filter(t=>t!=='account')) { try { go(t); if (!document.querySelector('#view').children.length) bad.push(t+': пусто'); } catch (e) { bad.push(t+': '+e.message); } }
+      try { openPlayer(); openPanel('eq'); openPanel('eq'); closePlayer(); } catch (e) { bad.push('плеер: '+e.message); } return bad""")
+    check("данные старой версии открываются", broken, [])
+    if broken: raise SystemExit(1)
+    time.sleep(.8); js(SETUP); time.sleep(1)
     rq("POST", P + "/window/rect", {"width": 390, "height": 800}); time.sleep(1)
 
     js("go('wave'); document.querySelector('#wave-play').click()"); time.sleep(2)
