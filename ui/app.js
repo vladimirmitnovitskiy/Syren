@@ -753,59 +753,31 @@ function topArtists(count) {
 }
 const narrow = matchMedia("(max-width: 900px)");
 const waveName = () => S.wave.around?.name || WAVES.find(([k]) => k === waveKey())?.[1] || "Моя волна";
-/** На телефоне играющая волна занимает весь экран и заменяет собой панель плеера. */
-const waveNow = () => narrow.matches && S.tab === "wave" && !S.pages.length && !!current() && (S.wave.on || waveBusy);
-function nowScreen() {
-  const b = (id, ic, title, onclick) => el("button", { id, title, onclick }, icon(ic));
-  return el("div", { id: "now" },
-    el("div", { id: "now-wave" }),
-    el("div", { id: "now-name", onclick: () => openArtist(current()) }, el("span")),
-    el("div", { id: "now-cover" }, b("now-prev", "prev", "Предыдущий", () => engine.step(-1)),
-      el("button", { title: "Открыть плеер", onclick: openPlayer }, el("img", { alt: "" })), b("now-next", "next", "Следующий", () => engine.step(1))),
-    el("div", { id: "now-row" }, b("now-play", "play", "Играть или пауза", () => { failures = 0; engine.toggle(); }),
-      el("button", { id: "now-title", title: "Открыть плеер", onclick: openPlayer }, el("span")), b("now-fav", "heart", "В избранное", () => $("#fav").click())));
-}
-/** Подбирает размер имени: крупно в одну строку, а если не выходит — в две. */
-function fitName() {
-  const box = $("#now-name"), n = box?.firstChild;
-  if (!n || !box.clientHeight) return;
-  const fits = () => n.scrollWidth <= box.clientWidth && n.offsetHeight <= box.clientHeight;
-  const from = Math.min(104, box.clientHeight * 0.8);
-  for (const [lines, least] of [[1, 54], [2, 20]]) {
-    n.style.whiteSpace = lines === 1 ? "nowrap" : "normal";
-    for (let size = from; size >= least; size -= 2) {
-      n.style.fontSize = size + "px";
-      if (fits() && n.offsetHeight <= size * lines * 1.12) return;
-    }
-  }
-}
-/** Обновляет экран играющей волны. */
-function drawNow() {
-  const box = $("#now"), t = current();
-  if (!box || !t) return;
-  $("#now-wave").textContent = waveBusy ? "Подбираю музыку…" : waveName();
-  if (box.dataset.id !== t.id) {
-    const first = !box.dataset.id;
-    box.dataset.id = t.id;
-    $("#now-name span").textContent = t.artists?.[0]?.name || t.artist.split(/,| и | & | feat/i)[0].trim() || t.title;
-    $("#now-title span").textContent = t.title;
-    $("#now-cover img").src = t.thumb || "";
-    fitName();
-    if (!first) {
-      animate($("#now-name span"), [{ opacity: 0, transform: "translateY(22px) scale(.94)" }, { opacity: 1, transform: "none" }], 520);
-      animate($("#now-cover img"), [{ opacity: 0.2, transform: "scale(.85)" }, { opacity: 1, transform: "none" }], 480);
-    }
-  }
-  $("#now-play use").setAttribute("href", play.playing ? "#i-pause" : "#i-play");
-  $("#now-play").classList.toggle("wait", play.waiting || waveBusy);
-  $("#now-fav").classList.toggle("on", isFav(t));
-  $("#now-title").style.setProperty("--p", (100 * play.pos) / (play.dur || 1) + "%");
-}
 narrow.addEventListener("change", () => { wheel.pos = null; if (S.tab === "wave") draw(); });
-// Место под имя меняется от поворота экрана и появления панелей: подгоняем заново.
-const nameSize = new ResizeObserver(fitName);
+const waveNote = () => (waveBusy ? "Подбираю музыку…"
+  : S.wave.on && current() && waveSeeds.length ? "На основе: " + [...new Set(waveSeeds.map((t) => t.artist))].join(", ")
+  : hasTaste() ? "Бесконечная музыка по вашему вкусу" : "Выберите, с чего начать, дальше волна подстроится сама");
+/** Обновляет открытый экран волны на месте, чтобы не обрывать прокрутку. */
+function refreshWave() {
+  const page = $(".wave-page");
+  if (!page || !wheel.refresh()) return false;
+  const on = S.wave.on && current(), b = $("#wave-play");
+  page.querySelector("h1").textContent = waveName();
+  page.querySelector("p").textContent = waveNote();
+  b.classList.toggle("busy", waveBusy);
+  b.title = on ? "Играть или пауза" : "Включить волну";
+  b.onclick = () => (S.wave.on && current() ? engine.toggle() : startWave());
+  $("#wave").classList.toggle("live", !!on && play.playing);
+  $("#wave-play use").setAttribute("href", on && play.playing ? "#i-pause" : "#i-play");
+  return true;
+}
 const waveKey = () => (S.wave.around ? "a:" + S.wave.around.name : S.wave.mood || S.wave.mode);
 
+/** Цвета карточек на телефоне: верх и низ. */
+const PAIRS = { mix: ["#c4a2ff", "#6433e8"], energy: ["#ffd45e", "#f2641a"], calm: ["#6fe9d6", "#0b7f94"], known: ["#ff8f94", "#cf1650"], sad: ["#83b8ff", "#2743cf"],
+  party: ["#ff7be3", "#7420d8"], new: ["#8fdcff", "#5a37ee"], workout: ["#ff9d62", "#d32a22"], romance: ["#ffa9c4", "#b41b72"], focus: ["#93e88f", "#0c7f63"], sleep: ["#8577ff", "#1b1360"] };
+/** Дугу двигает сама прокрутка, без скрипта, если система это умеет. */
+const nativeArc = CSS.supports("animation-timeline: view(inline)");
 const GLOWS = { lilac: "#a87dff", pink: "#f0469f", blue: "#4b7dff", teal: "#20bfa9", gold: "#ff9d3c", red: "#ff4f64", night: "#5a3fd6" };
 /** Настройки волны: на ПК вертикальная дуга, на телефоне карточки, которые листаются вбок. Крутятся по кругу: список повторён несколько раз. */
 const wheel = {
@@ -829,20 +801,38 @@ const wheel = {
       choose("Язык песен", LANGS.map(([v, name]) => [(v === S.wave.lang ? "✓ " : "") + name, () => { S.wave.lang = v; save(); rebuildWave(); draw(); }])) });
     return list;
   },
+  sign: (list) => narrow.matches + "|" + list.map((x) => x.key + x.text + (x.note || "")).join("|"),
+  /** Обновляет выделение на месте. Возвращает false, если состав изменился и ряд надо собрать заново. */
+  refresh() {
+    if (!this.box?.isConnected || this.sig !== this.sign(this.items())) return false;
+    for (const b of this.box.children) b.classList.toggle("on", b.dataset.key === waveKey());
+    return true;
+  },
+  center(i) {
+    this.box.scrollTo({ [this.flat ? "left" : "top"]: (i + 0.5) * (this.period / this.count) - this.size / 2, behavior: calm.matches ? "instant" : "smooth" });
+  },
   build(fresh) {
     if (fresh) this.artists = topArtists(4);
     const list = this.items();
     this.count = list.length;
+    this.sig = this.sign(list);
     this.box = el("div", { id: "wheel", className: narrow.matches ? "flat" : "", onscroll: () => this.scrolled() });
     // Колесо мыши в узком окне листает карточки вбок.
     this.box.addEventListener("wheel", (e) => { if (this.flat && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); this.at += e.deltaY; } }, { passive: false });
     for (let c = 0; c < this.COPIES; c++) for (const x of list) {
       const pic = x.shape ? icon("x") : el("img", { src: x.img || "", alt: "" });
       if (x.shape) { pic.firstChild.setAttribute("href", "#w-" + x.shape); pic.style.fill = `url(#g-${x.color})`; pic.style.setProperty("--glow", GLOWS[x.color]); }
-      const b = el("button", { className: (x.key === waveKey() ? "on" : "") + (x.plain ? " plain" : ""), onclick: () => { if (!x.plain) this.goal = { key: x.key, copy: c }; x.run(); } }, pic,
+      const b = el("button", { className: (x.key === waveKey() ? "on" : "") + (x.plain ? " plain" : ""), onclick: (e) => {
+        if (!x.plain) { this.goal = { key: x.key, copy: c }; this.center([...this.box.children].indexOf(e.currentTarget)); }
+        x.run();
+      } }, pic,
         el("span", {}, x.note ? el("i", { textContent: x.note }) : null, el("b", { textContent: x.text })));
       b.dataset.key = x.key;
-      b.style.setProperty("--c", GLOWS[x.color || "lilac"]);
+      const [top, low] = PAIRS[x.key] || PAIRS.mix;
+      b.style.setProperty("--top", top); b.style.setProperty("--low", low);
+      // Крупный бледный повтор иконки в углу карточки придаёт ей глубину.
+      if (x.shape && !x.plain && narrow.matches) { const back = pic.cloneNode(true); back.classList.add("back"); b.prepend(el("span", { className: "deco" }, back)); }
+      if (x.img && narrow.matches) b.classList.add("photo");
       if (c !== Math.floor(this.COPIES / 2)) { b.tabIndex = -1; b.setAttribute("aria-hidden", "true"); }
       this.box.append(b);
     }
@@ -862,13 +852,12 @@ const wheel = {
     // Выбранное плавно встаёт в середину; экран за это время может перерисоваться, поэтому цель помним.
     const i = [...this.box.children].findIndex((b, k) => Math.floor(k / this.count) === this.goal.copy && b.dataset.key === this.goal.key);
     if (i < 0) { this.goal = null; return; }
-    this.box.scrollTo({ [this.flat ? "left" : "top"]: (i + 0.5) * item - this.size / 2, behavior: calm.matches ? "instant" : "smooth" });
+    this.center(i);
   },
   scrolled() {
     if (!this.box.isConnected) return;
     this.pos = this.at;
-    cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => this.bend());
+    if (!this.flat || !nativeArc) { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(() => this.bend()); }
     clearTimeout(this.idle);
     // Когда остановились, незаметно возвращаемся к средней копии, чтобы круг не кончался.
     this.idle = setTimeout(() => {
@@ -880,8 +869,9 @@ const wheel = {
   },
   /** Выгибает список дугой: на ПК середина слева, а края гаснут; на телефоне середина выше краёв. */
   bend() {
+    if (this.flat && nativeArc) return;
     const flat = this.flat, h = this.size, item = this.period / this.count, at = this.at, mid = at + h / 2;
-    const reach = flat ? 34 : Math.min(110, this.box.clientWidth * 0.24), first = Math.floor(at / item) - 1, last = Math.ceil((at + h) / item) + 1;
+    const reach = flat ? 26 : Math.min(110, this.box.clientWidth * 0.24), first = Math.floor(at / item) - 1, last = Math.ceil((at + h) / item) + 1;
     for (let i = Math.max(0, first); i <= Math.min(this.box.children.length - 1, last); i++) {
       const side = ((i + 0.5) * item - mid) / (h / 2), k = Math.min(1, Math.abs(side)), b = this.box.children[i];
       const shift = (1 - Math.sqrt(1 - k * k * 0.96)) * reach;
@@ -966,14 +956,10 @@ const views = {
   wave() {
     const on = S.wave.on && current();
     const fresh = !wheel.box || wheel.flat !== narrow.matches || $("#view").dataset.key !== "wave,";
-    if (waveNow()) return [nowScreen(), wheel.build(fresh)];
     const orb = el("div", { id: "wave", className: on && play.playing ? "live" : "" },
       el("button", { id: "wave-play", className: waveBusy ? "busy" : "", title: on ? "Играть или пауза" : "Включить волну", onclick: () => (on ? engine.toggle() : startWave()) },
         icon(on && play.playing ? "pause" : "play")),
-      el("h1", { textContent: waveName() }),
-      el("p", { textContent: waveBusy ? "Подбираю музыку…"
-        : on && waveSeeds.length ? "На основе: " + [...new Set(waveSeeds.map((t) => t.artist))].join(", ")
-        : hasTaste() ? "Бесконечная музыка по вашему вкусу" : "Выберите, с чего начать, дальше волна подстроится сама" }));
+      el("h1", { textContent: waveName() }), el("p", { textContent: waveNote() }));
     // Продолжаем вращение с того же места, когда экран перерисован.
     orb.style.setProperty("--spin", `-${(performance.now() / 1000) % 126}s`);
     if (hasTaste()) return [el("div", { className: "wave-page" }, wheel.build(fresh), orb)];
@@ -1094,12 +1080,9 @@ function draw() {
   for (const b of document.querySelectorAll("#nav button")) b.classList.toggle("on", b.dataset.tab === S.tab || (b.dataset.tab === "more" && S.tab in MORE));
   const page = S.pages.at(-1);
   const v = $("#view"), key = [S.tab, S.list, ...S.pages.map((p) => p.id)].join(), top = v.dataset.key === key ? v.scrollTop : 0;
+  if (S.tab === "wave" && !page && v.dataset.key === key && refreshWave()) return;
   v.replaceChildren(...(page ? pageView(page) : views[S.tab]()));
   document.body.classList.toggle("on-wave", S.tab === "wave" && !page);
-  document.body.classList.toggle("now", waveNow());
-  drawNow();
-  nameSize.disconnect();
-  if ($("#now-name")) nameSize.observe($("#now-name"));
   if (S.tab === "wave" && !page && $("#wheel")) wheel.mount();
   if (page || S.tab in MORE) v.prepend(el("button", { className: "back" + (S.list || page ? " always" : ""), title: "Назад", onclick: goBack }, icon("back")));
   if (v.dataset.key !== key) {
@@ -1255,7 +1238,6 @@ function drawBar() {
   $("#play use").setAttribute("href", play.playing ? "#i-pause" : "#i-play");
   $("#play").classList.toggle("wait", play.waiting);
   $("#fav").classList.toggle("on", isFav(t));
-  drawNow();
   $("#dislike").classList.toggle("on", isBanned(t));
   $("#download").className = saving.has(t.id) ? "busy" : isSaved(t) ? "on" : "";
   if (S.tab === "wave" && S.wave.on && $("#wave")) {

@@ -5,7 +5,7 @@
 
 Музыкальный плеер без рекламы для Linux, Windows и Android.<br>Музыка — с YouTube, интерфейс — сиреневый.
 
-<img src="docs/screenshot-phone.png" width="820" alt="Syren на телефоне: волна, плеер, поиск и раздел «Прочее»">
+<img src="docs/screenshot-phone.png" width="820" alt="Syren на телефоне: волна с карточками настроений, плеер с очередью, эквалайзер и текст песни">
 </div>
 
 ## Что умеет
