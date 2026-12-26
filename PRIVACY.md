@@ -4,7 +4,7 @@
 
 Syren не собирает данные о вас. У проекта нет своего сервера, статистики и рекламы, поэтому разработчик не получает ничего из перечисленного ниже.
 
-**На вашем устройстве** хранятся избранное, плейлисты, очередь, история прослушивания и оценки, скачанные треки и данные входа в YouTube, если вы вошли. Пароль Google плеер не видит. Кнопка «Выйти» удаляет данные входа, удаление приложения на Android — всё сразу.
+**На вашем устройстве** хранятся избранное, плейлисты, очередь, история прослушивания и оценки, скачанные и недавно прослушанные треки и данные входа в YouTube, если вы вошли. Пароль Google плеер не видит. Кнопка «Выйти» удаляет данные входа, удаление приложения на Android — всё сразу.
 
 **YouTube** получает ваши поисковые запросы и запросы музыки, а если вы вошли — вместе с данными входа. К ним применяется [политика Google](https://policies.google.com/privacy).
 
@@ -32,7 +32,7 @@ Syren не собирает данные о вас. У проекта нет с�
 
 Syren does not collect any data about you. The project has no server, analytics or ads, so the developer receives none of the data described below.
 
-**On your device** the player stores favourites, playlists, the queue, listening history and ratings, downloaded tracks and, if you signed in, your YouTube session. The player never sees your Google password. "Выйти" (Sign out) deletes the session; uninstalling the Android app deletes everything.
+**On your device** the player stores favourites, playlists, the queue, listening history and ratings, downloaded and recently played tracks and, if you signed in, your YouTube session. The player never sees your Google password. "Выйти" (Sign out) deletes the session; uninstalling the Android app deletes everything.
 
 **YouTube** receives your searches and music requests, together with your session if you signed in. [Google's privacy policy](https://policies.google.com/privacy) applies to them.
 

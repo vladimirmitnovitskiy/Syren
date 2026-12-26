@@ -1,5 +1,6 @@
 //! Ядро плеера: поиск, получение аудиопотока и локальный сервер для него.
 mod browse;
+mod cache;
 mod downloads;
 mod lyrics;
 mod music;
@@ -22,6 +23,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
+pub use cache::CacheInfo;
 pub use browse::{Artist, Card, More, Page};
 pub use lyrics::Lyrics;
 pub use reupload::Version;
@@ -56,6 +58,8 @@ pub struct AudioStream {
     pub expires: u64,
     /// Насколько трек громче обычного по измерению YouTube, дБ.
     pub loudness: Option<f32>,
+    /// Идентификатор загрузки, которая играет на самом деле.
+    pub source: String,
 }
 
 pub struct YtClient {
@@ -63,6 +67,7 @@ pub struct YtClient {
     cookies: RwLock<Option<String>>,
     cache_dir: PathBuf,
     downloads: downloads::Downloads,
+    cache: cache::AudioCache,
     session: Mutex<Option<Arc<player::Session>>>,
     streams: Mutex<HashMap<String, AudioStream>>,
     uncensored: AtomicBool,
@@ -86,6 +91,7 @@ impl YtClient {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let audio = cache_dir.join("audio");
         Ok(Arc::new(Self {
             http: reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(15))
@@ -94,6 +100,7 @@ impl YtClient {
             cookies: RwLock::new(None),
             cache_dir,
             downloads: downloads::Downloads::open(music_dir, index),
+            cache: cache::AudioCache::new(audio),
             session: Mutex::new(None),
             streams: Mutex::new(HashMap::new()),
             uncensored: AtomicBool::new(true),

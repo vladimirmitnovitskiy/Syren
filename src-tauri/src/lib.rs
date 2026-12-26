@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use crate::core::Core;
 use tauri::{AppHandle, Emitter, Manager, State};
 use updates::{Update, Updater};
-use ytcore::{Card, Lyrics, More, Page, Track, Version};
+use ytcore::{CacheInfo, Card, Lyrics, More, Page, Track, Version};
 
 use ytsync::{Client, Drive, Pull};
 
@@ -69,10 +69,7 @@ async fn radio(app: State<'_, App>, id: String, kind: Option<String>) -> Res<Vec
 /// Заранее находит поток; заодно сообщает настоящую причину, если трек не играет.
 #[tauri::command]
 async fn prepare(app: State<'_, App>, id: String) -> Res<()> {
-    if app.yt.downloaded_file(&id).is_some() {
-        return Ok(());
-    }
-    app.yt.audio(&id, false).await.map(|_| ()).map_err(text)
+    app.yt.prepare(&id).await.map_err(text)
 }
 
 /// Включает подмену цензурных версий.
@@ -103,6 +100,24 @@ async fn browse(app: State<'_, App>, id: String) -> Res<Page> {
 #[tauri::command]
 async fn search_artists(app: State<'_, App>, query: String) -> Res<Vec<Card>> {
     app.yt.search_artists(&query).await.map_err(text)
+}
+
+/// Сколько места занимают прослушанные песни.
+#[tauri::command]
+fn cache_info(app: State<'_, App>) -> CacheInfo {
+    app.yt.cache_info()
+}
+
+#[tauri::command]
+fn set_cache(app: State<'_, App>, mb: u64) -> CacheInfo {
+    app.yt.set_cache_limit(mb);
+    app.yt.cache_info()
+}
+
+#[tauri::command]
+fn clear_cache(app: State<'_, App>) -> CacheInfo {
+    app.yt.clear_cache();
+    app.yt.cache_info()
 }
 
 /// Следующая часть длинного плейлиста.
@@ -265,7 +280,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, browse, loudness, lyrics,
-            search_artists, browse_more, search_playlists, download, downloads, remove_download, export, drive_connect, drive_cancel,
+            search_artists, browse_more, search_playlists, cache_info, set_cache, clear_cache, download, downloads, remove_download, export, drive_connect, drive_cancel,
             drive_disconnect, drive_pull, drive_push, drive_connected, check_update,
             install_update, save_library, login, logout, native
         ])

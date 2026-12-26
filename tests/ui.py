@@ -223,6 +223,9 @@ try:
     check("данные с другого устройства применились", js("return [S.favs.map(t=>t.id).join(),S.lists.map(l=>l.name).join(),S.banned.artists.join(),S.stats.r9.score,document.querySelector('#view').innerText.includes('С телефона'),Sync.stamp(S.sync,S)]"),
           ["r20,r1,r2,r3,r4,r5", "В дорогу,С телефона", "артист 9", 3, True, False])
     js("clearTimeout(cloud.timer); go('settings')"); time.sleep(.6); js("document.querySelector('#view').scrollTop=230"); shot("sync-on")
+    js("document.querySelector('#cache').scrollIntoView({block:'center'})"); time.sleep(.4); shot("cache")
+    js("document.querySelector('#cache').children[1].click()"); time.sleep(.4)
+    check("размер памяти меняется", js("return [S.cacheMb, document.querySelector('#cache .on').textContent, document.querySelector('#cache').nextSibling.textContent.startsWith('Пока пусто')]"), [500, "500 МБ", True])
     js("syncNow()"); time.sleep(1)
     check("без входа — понятная ошибка", js("return [cloud.error,cloud.busy,cloud.on]"), ["Google Диск не подключён", False, False])
     js("upd.found={version:'9.0.0',notes:'Стало лучше'}; go('settings'); document.querySelector('#view').scrollTop=0"); time.sleep(.6); shot("update")

@@ -15,6 +15,9 @@ pub struct Core {
     pub store: Store,
 }
 
+/// Сколько места отдавать прослушанному, пока пользователь не выбрал сам.
+const CACHE_MB: u64 = 1000;
+
 static CORE: OnceLock<Core> = OnceLock::new();
 static STARTING: Mutex<()> = Mutex::new(());
 
@@ -28,6 +31,7 @@ pub fn start(data: PathBuf, cache: PathBuf, music: PathBuf) -> Result<&'static C
     let yt = YtClient::new(cache, music, data.join("downloads.json"))?;
     let library = store.library();
     yt.set_uncensored(library["uncensored"].as_bool().unwrap_or(true));
+    yt.set_cache_limit(library["cacheMb"].as_u64().unwrap_or(CACHE_MB));
     let chosen: HashMap<String, String> = serde_json::from_value(library["versions"].clone()).unwrap_or_default();
     let server = tauri::async_runtime::block_on(async {
         for (id, version) in chosen {

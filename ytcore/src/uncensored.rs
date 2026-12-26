@@ -68,6 +68,17 @@ impl YtClient {
         self.streams.lock().await.remove(id);
     }
 
+    /// Какая загрузка нужна для трека, если это уже решено; без обращения к сети.
+    pub(crate) fn wanted_source(&self, id: &str) -> Option<String> {
+        if let Some(v) = self.chosen.lock().unwrap().get(id) {
+            return Some(v.clone());
+        }
+        if !self.uncensored.load(Ordering::Relaxed) {
+            return Some(id.to_owned());
+        }
+        self.swaps.lock().unwrap().get(id).map(|swap| swap.clone().unwrap_or_else(|| id.to_owned()))
+    }
+
     /// Данные трека по его идентификатору.
     async fn track(&self, id: &str) -> Option<Track> {
         let known = self.known.lock().unwrap().get(id).cloned();

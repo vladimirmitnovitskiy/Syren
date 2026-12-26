@@ -76,10 +76,11 @@ impl YtClient {
     }
 
     async fn find_audio(&self, id: &str) -> Result<AudioStream> {
-        match self.cookies() {
-            Some(c) => self.audio_signed_in(id, &c).await,
-            None => self.audio_anonymous(id).await,
-        }
+        let found = match self.cookies() {
+            Some(c) => self.audio_signed_in(id, &c).await?,
+            None => self.audio_anonymous(id).await?,
+        };
+        Ok(AudioStream { source: id.to_owned(), ..found })
     }
 
     async fn audio_anonymous(&self, id: &str) -> Result<AudioStream> {
@@ -352,6 +353,7 @@ fn make_stream(url: Url, f: &Value, user_agent: &'static str, loudness: Option<f
         user_agent,
         expires,
         loudness,
+        source: String::new(),
     })
 }
 
@@ -360,7 +362,10 @@ impl YtClient {
     pub async fn loudness(&self, id: &str) -> Result<Option<f32>> {
         match self.downloaded_loudness(id) {
             Some(known) => Ok(known),
-            None => Ok(self.audio(id, false).await?.loudness),
+            None => match self.cached(id) {
+                Some(e) => Ok(e.loudness()),
+                None => Ok(self.audio(id, false).await?.loudness),
+            },
         }
     }
 }

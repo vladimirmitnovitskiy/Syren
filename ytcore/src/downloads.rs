@@ -67,12 +67,25 @@ impl YtClient {
         if let Some(f) = self.downloads.file(&t.id) {
             return Ok(f);
         }
-        let audio = self.audio(&t.id, false).await?;
-        let loudness = audio.loudness;
-        let ext = if audio.mime.contains("webm") { "webm" } else { "m4a" };
+        // Песня уже целиком в кэше: сеть не нужна.
+        let cached = self.cached(&t.id).filter(|e| e.complete());
+        let audio = match &cached {
+            Some(_) => None,
+            None => Some(self.audio(&t.id, false).await?),
+        };
+        let (loudness, mime) = match (&cached, &audio) {
+            (Some(e), _) => (e.loudness(), e.mime()),
+            (_, Some(a)) => (a.loudness, a.mime.clone()),
+            _ => unreachable!(),
+        };
+        let ext = if mime.contains("webm") { "webm" } else { "m4a" };
         tokio::fs::create_dir_all(&self.downloads.dir).await.context("нет доступа к папке для музыки")?;
         let part = self.downloads.dir.join(format!(".{}.part", t.id));
-        let done = self.save_audio(t, audio, &part).await;
+        let done = match (&cached, audio) {
+            (Some(e), _) => tokio::fs::copy(e.path(), &part).await.map(|_| ()).map_err(Into::into),
+            (_, Some(audio)) => self.save_audio(t, audio, &part).await,
+            _ => unreachable!(),
+        };
         if let Err(e) = done {
             let _ = tokio::fs::remove_file(&part).await;
             return Err(e);

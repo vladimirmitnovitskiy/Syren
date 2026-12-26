@@ -17,6 +17,8 @@ const S = {
   level: true,
   // Ручной сдвиг строк текста: трек -> секунды.
   shifts: {},
+  // Место для прослушанных песен, МБ; 0 — не сохранять.
+  cacheMb: 1000,
   eq: { on: false, preset: "flat", gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   // Искать ли новые версии и о какой уже сказали.
   updates: true, toldVersion: "",
@@ -52,8 +54,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (Sync.stamp(S.sync, S) | statsChanged()) syncSoon();
-    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts, eq } = S;
-    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts, eq } })
+    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts, eq, cacheMb } = S;
+    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts, eq, cacheMb } })
       .catch((e) => toast("Не удалось сохранить: " + e));
   }, 400);
 }
@@ -732,6 +734,26 @@ function pageView(p) {
   return out;
 }
 
+/** «Память»: сколько места отдано прослушанному. */
+function cacheView() {
+  const note = el("p", { textContent: "Считаю…" }), size = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " ГБ" : Math.round(b / 1e6) + " МБ");
+  const show = (i) => {
+    note.textContent = !S.cacheMb ? "Прослушанное не сохраняется: каждый раз песня загружается заново."
+      : i.tracks ? `Сейчас занято ${size(i.bytes)}, песен: ${i.tracks}.` : "Пока пусто: песни сохранятся, когда вы их послушаете.";
+  };
+  const fail = (e) => { note.textContent = String(e); };
+  invoke("cache_info").then(show).catch(fail);
+  const chips = [[0, "Не хранить"], [500, "500 МБ"], [1000, "1 ГБ"], [3000, "3 ГБ"], [10000, "10 ГБ"]].map(([mb, textContent]) => Object.assign(el("button", {
+    className: "chip" + (S.cacheMb === mb ? " on" : ""), textContent, onclick: () => {
+      S.cacheMb = mb; save();
+      chips.forEach((c) => c.classList.toggle("on", c.mb === mb));
+      invoke("set_cache", { mb }).then(show).catch(fail);
+    } }), { mb }));
+  return [el("h1", { textContent: "Память" }),
+    el("p", { textContent: "Прослушанные песни остаются на устройстве: повтор включается сразу, без трафика и даже без интернета. Когда место кончится, удалятся те, что вы давно не слушали." }),
+    el("div", { className: "row", id: "cache" }, ...chips), note,
+    el("div", { className: "row" }, button("Очистить", () => invoke("clear_cache").then((i) => { show(i); toast("Память очищена"); }).catch(fail)))];
+}
 /** Показывает, что выравнивание действительно работает. */
 function loudnessNote(t) {
   const p = el("p", { textContent: "" });
@@ -1282,7 +1304,7 @@ const views = {
         } }),
         "Искать версии без цензуры"),
       el("p", { textContent: "Плеер ставит вместо трека перезалив без цензуры или старую загрузку той же песни. Если выбрал не то, откройте меню трека и нажмите «Другая версия»." })];
-    const parts = [this.account(), cloudView(), sound, tune, updateView()];
+    const parts = [this.account(), cloudView(), sound, cacheView(), tune, updateView()];
     // Готовое обновление показываем первым.
     if (upd.found || upd.busy) parts.unshift(parts.pop());
     return parts.flat().filter(Boolean);
@@ -1635,7 +1657,7 @@ document.addEventListener("keydown", (e) => {
 /** Заранее готовит JS-плеер YouTube: в первый раз это занимает несколько секунд. */
 function warmUp() {
   const t = current() || S.favs[0];
-  if (S.loggedIn) invoke("prepare", { id: t ? t.id : "5NV6Rdv1a3I" }).catch(() => {});
+  if (S.loggedIn) invoke("loudness", { id: t ? t.id : "5NV6Rdv1a3I" }).catch(() => {});
 }
 
 (async () => {
