@@ -36,19 +36,35 @@
   </div>
   <div class="extra">
     <button id="words" title="Текст песни"><svg><use href="#i-words"/></svg></button>
+    <button id="eq-open" title="Эквалайзер"><svg><use href="#i-eq"/></svg></button>
     <button id="dislike" title="Не нравится"><svg><use href="#i-dislike"/></svg></button>
     <button id="download" title="Скачать"><svg><use href="#i-download"/></svg></button>
     <button id="fav" title="В избранное"><svg><use href="#i-heart"/></svg></button>
     <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Громкость">
   </div>
   <button id="close" title="Свернуть"><svg><use href="#i-down"/></svg></button>
+  <div id="eqpanel" hidden></div>
   <div id="lyrics" hidden></div>
   <div id="shift" hidden><button id="later">Позже</button><span></span><button id="earlier">Раньше</button></div>
   <section id="upnext" aria-label="Очередь"><div id="next-list"></div></section>
 </footer>
 <div id="toast" role="status"></div>
 <dialog id="dialog"></dialog>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="g-lilac" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#a87dff"/></linearGradient><linearGradient id="g-pink" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd0ec"/><stop offset="1" stop-color="#f0469f"/></linearGradient><linearGradient id="g-blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cfe6ff"/><stop offset="1" stop-color="#4b7dff"/></linearGradient><linearGradient id="g-teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d2fff4"/><stop offset="1" stop-color="#20bfa9"/></linearGradient><linearGradient id="g-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff1c4"/><stop offset="1" stop-color="#ff9d3c"/></linearGradient><linearGradient id="g-red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd3cf"/><stop offset="1" stop-color="#ff4f64"/></linearGradient><linearGradient id="g-night" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#cfc4ff"/><stop offset="1" stop-color="#5a3fd6"/></linearGradient></defs></svg>
 <svg hidden>
+  <symbol id="w-wave" viewBox="0 0 24 24"><path d="M3 10a1.6 1.6 0 0 1 3.2 0v4a1.6 1.6 0 0 1-3.2 0zM8 6a1.6 1.6 0 0 1 3.2 0v12a1.6 1.6 0 0 1-3.2 0zM13 3.600a1.6 1.6 0 0 1 3.2 0v16.800a1.6 1.6 0 0 1-3.2 0zM18 8.500a1.6 1.6 0 0 1 3.2 0v7a1.6 1.6 0 0 1-3.2 0z"/></symbol>
+  <symbol id="w-heart" viewBox="0 0 24 24"><path d="M12 21S2.5 15 2.5 8.600A5 5 0 0 1 12 6.700a5 5 0 0 1 9.5 1.900C21.5 15 12 21 12 21z"/></symbol>
+  <symbol id="w-new" viewBox="0 0 24 24"><path d="M12 1.500l2.6 6.3 6.8-1.6-3.5 5.9 4.6 5-6.8.5-1.2 6.700L10 18.500l-6.4 2.3 1.9-6.500L.8 9.600l6.7-.9z"/></symbol>
+  <symbol id="w-energy" viewBox="0 0 24 24"><path d="M14.5 1.5 4 13.500h6L8 22.5 20 9.500h-6.800z"/></symbol>
+  <symbol id="w-calm" viewBox="0 0 24 24"><path d="M2 8.500c3.3-4 6.7-4 10 0s6.7 4 10 0v4.200c-3.3 4-6.7 4-10 0s-6.7-4-10 0zM2 16c3.3-4 6.7-4 10 0s6.7 4 10 0v3.500c-3.3 4-6.7 4-10 0s-6.7-4-10 0z"/></symbol>
+  <symbol id="w-sad" viewBox="0 0 24 24"><path d="M12 1.500c4.5 6 7.2 9.7 7.2 13.500a7.2 7.2 0 0 1-14.4 0c0-3.8 2.7-7.5 7.2-13.500z"/></symbol>
+  <symbol id="w-romance" viewBox="0 0 24 24"><path d="M8.5 15.500S1.5 11 1.5 6.300A3.7 3.7 0 0 1 8.5 4.900a3.7 3.7 0 0 1 7 1.400c0 4.7-7 9.2-7 9.200zM16.5 22s-5.5-3.6-5.5-7.300c2.5-1.7 5.7-4.8 6.3-8 2.6-.4 4.7 1.3 4.7 4.3 0 5-5.5 11-5.5 11z"/></symbol>
+  <symbol id="w-party" viewBox="0 0 24 24"><path d="M12 1.5 13.8 9l6-4.800L16.6 11l6.9 1-6.9 2 3.2 6.8-6-4.800L12 22.5 10.2 16l-6 4.800L7.4 14 .5 12l6.9-1-3.2-6.8 6 4.800z"/></symbol>
+  <symbol id="w-workout" viewBox="0 0 24 24"><path d="M5 6.500h3.500v4.200h7V6.500H19v2h2.500a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H19v2h-3.500v-4.200h-7v4.200H5v-2H2.500a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1H5z"/></symbol>
+  <symbol id="w-focus" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zm0 3.200a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.600z"/></symbol>
+  <symbol id="w-sleep" viewBox="0 0 24 24"><path d="M20.5 15.300A9.5 9.5 0 1 1 10.2 2.200a7.7 7.7 0 0 0 10.3 13.100z"/></symbol>
+  <symbol id="w-shake" viewBox="0 0 24 24"><path d="M15 2.500h7v7l-2.5-2.5-5.2 5.2 5.2 5.200L22 14.900v7h-7l2.5-2.500L3 5l2-2 7.3 7.200L17.5 5zM10.3 13.800l2 2L5 23l-2-2z"/></symbol>
+  <symbol id="w-globe" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1.2 3.200C9.3 6.7 8.5 9 8.4 11H11V5.200zm2.2 0V11h2.600c-.1-2-.9-4.3-2.4-5.800zM8.4 13c.1 2 .9 4.3 2.4 5.800V13zM13 13v5.800c1.5-1.5 2.5-3.8 2.6-5.800zM4.3 11h2.100c.1-1.6.5-3.2 1.2-4.600A8 8 0 0 0 4.3 11zm13.3 0h2.100a8 8 0 0 0-3.3-4.600c.7 1.4 1.1 3 1.2 4.600zM4.3 13a8 8 0 0 0 3.3 4.600c-.7-1.4-1.1-3-1.2-4.600zm13.3 0c-.1 1.6-.5 3.2-1.2 4.600a8 8 0 0 0 3.3-4.600z"/></symbol>
   <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4"/></symbol>
   <symbol id="i-dislike" viewBox="0 0 24 24"><path d="M12 20S3 14.5 3 8.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 9 1.5C21 14.5 12 20 12 20zM3 3l18 18"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></symbol>

@@ -83,7 +83,16 @@ input[type=checkbox] { accent-color: var(--lilac); width: 18px; height: 18px; }
 .slot::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; border-radius: 9px; background: linear-gradient(0deg, #a87dff, #fff) bottom / 100% calc(var(--v) * 100%) no-repeat, rgb(255 255 255 / .15); }
 .slot::after { content: ""; position: absolute; left: 20%; right: 20%; top: 50%; height: 1px; background: rgb(255 255 255 / .22); }
 .slot span { position: absolute; z-index: 1; left: 50%; bottom: calc(var(--v) * 100%); width: 20px; height: 20px; margin: 0 0 -10px -10px; border-radius: 50%; background: #fff; box-shadow: 0 0 14px var(--lilac); }
-.tune .chip { font-size: 14px; }
+.eqbox.off .bands { opacity: .5; }
+.presets { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 14px; }
+/* В плеере места меньше: наборы в одну прокручиваемую строку */
+#eqpanel { grid-area: words; min-width: 0; }
+#bar:not(.full) #eqpanel { display: none; }
+#eqpanel .row { margin-bottom: 10px; }
+#eqpanel .presets { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -26px 10px; padding: 4px 26px 8px; }
+#eqpanel .chip { flex: none; padding: 7px 14px; font-size: 14px; }
+#eqpanel .bands { margin: 0 -8px; padding: 12px 6px 10px; max-width: none; }
+#eqpanel .slot { height: max(90px, calc(44vh - 175px)); }
 
 /* Исполнители и альбомы */
 h2 { font-size: 18px; margin: 28px 0 12px; text-align: center; }
@@ -132,7 +141,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px;
 @keyframes pulse { to { opacity: .45; } }
 #repeat { position: relative; }
 #repeat sup { position: absolute; right: 2px; top: 2px; font-size: 10px; display: none; }
-#repeat.on, #fav.on, #dislike.on, #download.on, #download.busy, #words.on { color: var(--lilac); filter: drop-shadow(0 0 7px rgb(176 134 255 / .9)); }
+#repeat.on, #fav.on, #dislike.on, #download.on, #download.busy, #words.on, #eq-open.on { color: var(--lilac); filter: drop-shadow(0 0 7px rgb(176 134 255 / .9)); }
 #repeat.one sup { display: block; }
 #fav.on svg { fill: currentColor; }
 #close, #upnext { display: none; }
@@ -151,7 +160,8 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px;
 #bar.full .controls { justify-content: space-between; }
 #bar.full .controls svg { width: 28px; height: 28px; }
 #bar.full #play { padding: 20px; }
-#bar.full .extra { justify-content: center; gap: 16px; }
+#bar.full .extra { justify-content: center; gap: 10px; }
+#bar.full #volume { flex: 0 1 110px; min-width: 56px; }
 #bar.full #upnext { display: block; grid-area: next; min-width: 0; }
 #bar.full #upnext { padding: 8px; border-radius: 26px; border: 1px solid var(--edge); background: linear-gradient(160deg, rgb(255 255 255 / .11), rgb(150 110 240 / .08)); box-shadow: 0 12px 40px rgb(0 0 0 / .25), inset 0 1px 0 rgb(255 255 255 / .1); }
 /* Текст песни занимает место обложки */
@@ -169,22 +179,40 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px;
 #shift button { padding: 5px 12px; border-radius: 99px; background: rgb(255 255 255 / .09); color: var(--text); }
 #bar:not(.full) #shift { display: none; }
 #lyrics.synced::before, #lyrics.synced::after { content: ""; display: block; height: 18vh; }
-#bar.full.words { grid: "close" auto "words" auto "now" auto "seek" auto "time" auto "controls" auto "extra" auto "next" auto / minmax(0, 1fr); }
-#bar.full.words #cover { display: none; }
+#bar.full.panel { grid: "close" auto "words" auto "now" auto "seek" auto "time" auto "controls" auto "extra" auto "next" auto / minmax(0, 1fr); }
+#bar.full.panel #cover { display: none; }
 .extending #next-list::after { content: "Подбираю ещё…"; display: block; text-align: center; color: var(--dim); padding: 14px; }
 #next-list { border-radius: 18px; position: relative; overflow-y: auto; max-height: 62vh; scrollbar-width: none; }
 
 #bar { animation: rise .4s cubic-bezier(.2, .85, .25, 1); }
 @keyframes rise { from { opacity: 0; transform: translateY(40px); } }
 
-/* Волна */
-#wave { display: flex; flex-direction: column; align-items: center; padding-top: max(24px, 9vh); }
+/* Волна: слева дуга с настройками, справа шар */
+.wave-page { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.1fr); align-items: center; height: calc(100vh - 174px - var(--top)); min-height: 330px; }
+#wheel { position: relative; height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: none; --item: 82px; }
+#wheel::-webkit-scrollbar { display: none; }
+#wheel button { display: flex; align-items: center; gap: 20px; width: calc(100% - 24%); height: var(--item); margin-left: 4%; padding: 0; text-align: left; border-radius: 24px; opacity: 0; transition: color .2s; will-change: transform; }
+#wheel button:active { scale: .97; }
+#wheel svg, #wheel img { width: 50px; height: 50px; flex: none; transition: scale .25s cubic-bezier(.2, .85, .25, 1.3); }
+#wheel svg { stroke: none; overflow: visible; filter: drop-shadow(0 0 12px color-mix(in srgb, var(--glow) 65%, transparent)); }
+#wheel img { object-fit: cover; border-radius: 50%; background: linear-gradient(135deg, #4a3a70, #241a3a); box-shadow: 0 0 16px rgb(168 125 255 / .4); }
+#wheel span { min-width: 0; }
+/* Поля внутри нужны свечению: без них оно обрезается прямоугольником */
+#wheel b, #wheel i { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 20px; margin: 0 -20px; }
+#wheel b { padding-block: 14px; margin-block: -14px; }
+#wheel b { font-size: 17px; font-weight: 600; }
+#wheel i { font-size: 13px; font-style: normal; color: rgb(255 255 255 / .6); }
+#wheel .on b { color: #d9c5ff; text-shadow: 0 0 18px rgb(176 134 255 / .9); }
+#wheel .on :is(svg, img) { scale: 1.16; }
+#wave { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+#view > #wave { padding-top: max(24px, 9vh); }
 #wave h1 { margin: 52px 0 6px; font-size: 32px; }
-#wave p { margin-bottom: 22px; }
+#wave p { margin-bottom: 0; }
+#view > #wave p { margin-bottom: 22px; }
 #wave-play { position: relative; width: 196px; height: 196px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); isolation: isolate;
   background: radial-gradient(circle at 32% 26%, #fff, #e2d3ff 34%, #b08aff 70%, #8457ee); box-shadow: 0 0 70px rgb(168 125 255 / .6), inset 0 -12px 34px rgb(94 48 200 / .45), inset 0 6px 18px rgb(255 255 255 / .8); }
 #wave-play svg { width: 64px; height: 64px; }
-#wave-play:disabled { animation: pulse 1s infinite alternate; }
+#wave-play.busy { animation: pulse 1s infinite alternate; }
 #wave-play::before, #wave-play::after { content: ""; position: absolute; inset: -26px; z-index: -1; border-radius: 46% 54% 58% 42% / 52% 44% 56% 48%; background: linear-gradient(140deg, rgb(255 255 255 / .28), rgb(143 98 245 / .3)); }
 #wave-play::after { inset: -46px; border-radius: 56% 44% 45% 55% / 45% 56% 44% 55%; opacity: .5; }
 #wave-play::before { animation: spin 9s linear var(--spin, 0s) infinite paused; }
@@ -207,19 +235,20 @@ dialog button { white-space: pre-line; display: block; width: 100%; padding: 12p
 dialog .field { width: 100%; margin-bottom: 8px; text-align: center; }
 
 @media (hover: hover) {
+  #wheel button:hover { background: none; color: #d9c5ff; }
   button:hover, .track:hover { background-color: var(--glass-2); }
   .track .now:hover, #open:hover { background: none; }
 }
 
 /* Окно средней ширины: редкие кнопки остаются в развёрнутом плеере, чтобы не наезжать на время */
-@media (min-width: 901px) and (max-width: 1180px) {
-  #bar:not(.full) :is(#words, #dislike, #download) { display: none; }
+@media (min-width: 901px) and (max-width: 1360px) {
+  #bar:not(.full) :is(#words, #eq-open, #dislike, #download) { display: none; }
 }
 @media (min-width: 901px) {
   /* На широком экране список стоит справа от плеера */
   #bar.full { max-width: none; column-gap: 6vw; padding-inline: 6vw; align-content: safe center; overflow-y: auto;
     grid: "close close" auto "now next" auto "seek next" auto "time next" auto "controls next" auto "extra next" auto / minmax(0, 1fr) minmax(0, 1fr); }
-  #bar.full.words { grid: "close close" auto "words next" auto "now next" auto "seek next" auto "time next" auto "controls next" auto "extra next" auto / minmax(0, 1fr) minmax(0, 1fr); }
+  #bar.full.panel { grid: "close close" auto "words next" auto "now next" auto "seek next" auto "time next" auto "controls next" auto "extra next" auto / minmax(0, 1fr) minmax(0, 1fr); }
   #bar.full #upnext { display: flex; flex-direction: column; height: 0; min-height: 100%; }
   #next-list { flex: 1; max-height: none; scrollbar-width: thin; scrollbar-color: rgb(195 166 255 / .35) transparent; }
   #bar.full #close { position: static; }
@@ -242,12 +271,33 @@ dialog .field { width: 100%; margin-bottom: 8px; text-align: center; }
   #nav [data-tab=wave] svg { position: absolute; top: -26px; left: 50%; margin-left: -29px; width: 58px; height: 58px; padding: 16px; border-radius: 50%; background: var(--grad); color: var(--ink); box-shadow: 0 0 22px rgb(168 125 255 / .5); filter: none; transition: box-shadow .35s, transform .35s cubic-bezier(.2, .85, .25, 1.3); }
   #nav [data-tab=wave].on svg { transform: scale(1.08); box-shadow: 0 0 0 4px rgb(255 255 255 / .22), 0 0 40px rgb(190 155 255 / .95); }
 
+  /* На телефоне шар сверху, дуга под ним */
+  .wave-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: calc(100dvh - 214px - var(--top) - var(--bottom)); min-height: 0; }
+  .wave-page #wave { order: -1; padding-top: 26px; }
+  .wave-page #wave-play { width: min(150px, 21vh); height: min(150px, 21vh); }
+  .wave-page #wave-play svg { width: 50px; height: 50px; }
+  .wave-page #wave-play::before { inset: -18px; }
+  .wave-page #wave-play::after { inset: -32px; }
+  .wave-page #wave h1 { margin: 38px 0 2px; font-size: 25px; }
+  .wave-page #wave p { font-size: 14px; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #wheel { --item: 64px; margin-top: 10px; }
+  #wheel button { gap: 16px; margin-left: 12%; width: 78%; }
+  #wheel svg, #wheel img { width: 40px; height: 40px; }
+  #wheel b { font-size: 16px; }
+
   #bar:not(.full) { left: var(--gap); right: var(--gap); bottom: calc(112px + var(--bottom)); grid: "now extra controls" auto / minmax(0, 1fr) auto auto; gap: 0 2px; padding: 5px 8px 5px 4px; }
-  #bar:not(.full) :is(#seek, .time, #shuffle, #repeat, #dislike, #download, #words, #volume) { display: none; }
+  #bar:not(.full) :is(#seek, .time, #shuffle, #repeat, #dislike, #download, #words, #eq-open, #volume) { display: none; }
   #bar:not(.full) .controls { gap: 2px; }
   #bar:not(.full) #open { gap: 10px; }
   #bar:not(.full) #cover { width: 44px; height: 44px; }
   #bar:not(.full) #play { padding: 10px; }
+}
+/* Низкое окно: шар и дуга рядом, иначе дуге не остаётся места */
+@media (min-width: 480px) and (max-width: 900px) and (max-height: 640px) {
+  .wave-page { grid-template: minmax(0, 1fr) / minmax(0, 1.2fr) minmax(0, 1fr); }
+  .wave-page #wave { order: 1; padding-top: 0; }
+  .wave-page #wave-play { width: min(130px, 26vh); height: min(130px, 26vh); }
+  #wheel { margin-top: 0; }
 }
 .android #volume { display: none; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

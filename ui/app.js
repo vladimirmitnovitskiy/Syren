@@ -497,24 +497,27 @@ function nearListEnd(e) {
   if (l.scrollHeight - l.scrollTop - l.clientHeight < l.clientHeight) extend(true);
 }
 
-let waveSeeds = [], waveBusy = false;
+let waveSeeds = [], waveBusy = false, waveNo = 0;
 /** `around` — волна по треку или исполнителю: { name, tracks }; null — обычная. */
 async function startWave(around) {
-  if (waveBusy) return;
   if (around !== undefined) {
-    Object.assign(S.wave, { on: false, around, mood: around ? "" : S.wave.mood });
+    Object.assign(S.wave, { on: false, around, mood: "", mode: "mix" });
+    wheel.pos = null;
     go("wave");
   }
-  if (!S.wave.on) waveSession = Wave.session();
+  // Пока волна подбирается, можно выбрать другую: важен только последний выбор.
+  const no = ++waveNo;
+  waveSession = Wave.session();
   waveBusy = true; draw();
   try {
-    const { tracks, seeds } = await waveBatch(S.wave.on ? S.queue : []);
+    const { tracks, seeds } = await waveBatch([]);
+    if (no !== waveNo) return;
     if (tracks.length) {
       waveSeeds = seeds; S.repeat = "off";
       playList(tracks, 0);
       S.wave.on = true; save();
-    } else toast(hasTaste() ? "Нового пока не нашлось. Попробуйте другой режим." : "Сначала выберите, с чего начать");
-  } catch (e) { toast(String(e)); }
+    } else toast(hasTaste() ? "Ничего нового не нашлось. Попробуйте другое настроение." : "Сначала выберите, с чего начать");
+  } catch (e) { if (no !== waveNo) return; toast(String(e)); }
   waveBusy = false; draw();
 }
 const hasTaste = () => S.wave.around || S.wave.start.length || S.favs.length || S.lists.some((l) => l.tracks.length)
@@ -705,15 +708,110 @@ function goBack() {
   else return false;
   return true;
 }
-const MOODS = [["", "Любое"], ["energy", "Бодрое"], ["calm", "Спокойное"], ["sad", "Грустное"], ["romance", "Романтика"],
-  ["party", "Вечеринка"], ["workout", "Тренировка"], ["focus", "Для работы"], ["sleep", "Для сна"]];
-const LANGS = [["", "Любой"], ["ru", "Русский"], ["other", "Зарубежное"]];
-/** Кнопка с выбором из списка; действует на волну сразу. */
-function waveChoice(field, title, options) {
-  const name = options.find(([v]) => v === S.wave[field])?.[1];
-  return el("button", { className: "chip" + (S.wave[field] ? " on" : ""), textContent: S.wave[field] ? name : `${title} ▾`, onclick: () =>
-    choose(title, options.map(([v, text]) => [(v === S.wave[field] ? "✓ " : "") + text, () => { S.wave[field] = v; save(); rebuildWave(); draw(); }])) });
+const LANGS = [["", "Любой"], ["ru", "Русский"], ["other", "Зарубежный"]];
+/** Настройки волны одним нажатием: [ключ, подпись, иконка, цвет, что меняется]. */
+const WAVES = [
+  ["mix", "Моя волна", "wave", "lilac", {}],
+  ["energy", "Бодрое", "energy", "gold", { mood: "energy" }],
+  ["calm", "Спокойное", "calm", "teal", { mood: "calm" }],
+  ["known", "Переслушать любимое", "heart", "red", { mode: "known" }],
+  ["sad", "Грустное", "sad", "blue", { mood: "sad" }],
+  ["party", "Вечеринка", "party", "pink", { mood: "party" }],
+  ["new", "Незнакомое", "new", "lilac", { mode: "new" }],
+  ["workout", "Тренировка", "workout", "gold", { mood: "workout" }],
+  ["romance", "Романтика", "romance", "pink", { mood: "romance" }],
+  ["focus", "Для работы", "focus", "teal", { mood: "focus" }],
+  ["sleep", "Для сна", "sleep", "night", { mood: "sleep" }],
+];
+function setWave(patch) {
+  Object.assign(S.wave, { on: false, mode: "mix", mood: "", around: null, ...patch });
+  save(); startWave();
 }
+/** Любимые исполнители с парой песен, от которых пойдёт волна. */
+function topArtists(count) {
+  const liking = Wave.affinity({ stats: S.stats, favs: S.favs, banned: S.banned }), songs = new Map();
+  const add = (t) => {
+    const k = Wave.artistKey(t);
+    if (!k || S.banned.artists.includes(k)) return;
+    if (!songs.has(k)) songs.set(k, []);
+    if (songs.get(k).length < 6 && !songs.get(k).some((x) => x.id === t.id)) songs.get(k).push(t);
+  };
+  S.favs.forEach(add);
+  Object.values(S.stats).filter((s) => s.score > 0).sort((a, b) => b.score - a.score).forEach((s) => add(s.t));
+  return [...songs].filter(([k]) => liking.get(k) > 0.5).sort(([a], [b]) => liking.get(b) - liking.get(a)).slice(0, count)
+    .map(([, tracks]) => ({ name: tracks[0].artists?.[0]?.name || tracks[0].artist.split(/,| и | & | feat/i)[0].trim(), tracks }));
+}
+const waveKey = () => (S.wave.around ? "a:" + S.wave.around.name : S.wave.mood || S.wave.mode);
+
+/** Дуга с настройками волны. Крутится по кругу: список повторён несколько раз. */
+const wheel = {
+  COPIES: 5, box: null, pos: null, artists: [], idle: 0,
+  items() {
+    const list = WAVES.map(([key, text, shape, color, patch]) => ({ key, text, shape, color, run: () => setWave(patch) }));
+    this.artists.forEach((a, i) => list.splice(3 + i * 4, 0, { key: "a:" + a.name, text: a.name, note: "Исполнитель", img: a.tracks[0].thumb, run: () => setWave({ around: a }) }));
+    const own = S.wave.around;
+    if (own && !list.some((x) => x.key === waveKey())) list.splice(1, 0, { key: waveKey(), text: own.name, note: "Ваш выбор", img: own.tracks[0].thumb, run: () => setWave({ around: own }) });
+    list.push({ key: "shake", text: "Встряхнуть волну", shape: "shake", color: "lilac", run: () => {
+      radios.clear();
+      const { mode, mood, around } = S.wave;
+      setWave({ mode, mood, around });
+    } });
+    const lang = LANGS.find(([v]) => v === S.wave.lang)[1];
+    list.push({ key: "lang", text: S.wave.lang ? lang : "Выбрать язык", note: S.wave.lang ? "Язык" : "", shape: "globe", color: "blue", run: () =>
+      choose("Язык песен", LANGS.map(([v, name]) => [(v === S.wave.lang ? "✓ " : "") + name, () => { S.wave.lang = v; save(); rebuildWave(); draw(); }])) });
+    return list;
+  },
+  build(fresh) {
+    if (fresh) this.artists = topArtists(4);
+    const list = this.items();
+    this.count = list.length;
+    this.box = el("div", { id: "wheel", onscroll: () => this.scrolled() });
+    for (let c = 0; c < this.COPIES; c++) for (const x of list) {
+      const pic = x.shape ? icon("x") : el("img", { src: x.img || "", alt: "" });
+      if (x.shape) { pic.firstChild.setAttribute("href", "#w-" + x.shape); pic.style.fill = `url(#g-${x.color})`; pic.style.setProperty("--glow", { lilac: "#a87dff", pink: "#f0469f", blue: "#4b7dff", teal: "#20bfa9", gold: "#ff9d3c", red: "#ff4f64", night: "#5a3fd6" }[x.color]); }
+      const b = el("button", { className: x.key === waveKey() ? "on" : "", onclick: x.run }, pic,
+        el("span", {}, x.note ? el("i", { textContent: x.note }) : null, el("b", { textContent: x.text })));
+      b.dataset.key = x.key;
+      if (c !== Math.floor(this.COPIES / 2)) { b.tabIndex = -1; b.setAttribute("aria-hidden", "true"); }
+      this.box.append(b);
+    }
+    return this.box;
+  },
+  /** После вставки на экран: возвращает прокрутку на место. */
+  mount() {
+    const item = this.box.firstChild.offsetHeight, half = Math.floor(this.COPIES / 2);
+    this.period = item * this.count;
+    if (this.pos === null) {
+      const at = Math.max(0, [...this.box.children].slice(0, this.count).findIndex((b) => b.classList.contains("on")));
+      this.pos = half * this.period + (at + 0.5) * item - this.box.clientHeight / 2;
+    }
+    this.box.scrollTop = this.pos;
+    this.bend();
+  },
+  scrolled() {
+    if (!this.box.isConnected) return;
+    this.pos = this.box.scrollTop;
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(() => this.bend());
+    clearTimeout(this.idle);
+    // Когда остановились, незаметно возвращаемся к средней копии, чтобы круг не кончался.
+    this.idle = setTimeout(() => {
+      if (!this.box.isConnected) return;
+      const half = Math.floor(this.COPIES / 2), turns = Math.round(this.pos / this.period - half - 0.5 + this.box.clientHeight / 2 / this.period);
+      if (turns) this.box.scrollTop = this.pos -= turns * this.period;
+    }, 180);
+  },
+  /** Выгибает список дугой: середина слева, края уходят вправо и гаснут. */
+  bend() {
+    const h = this.box.clientHeight, item = this.period / this.count, mid = this.box.scrollTop + h / 2, reach = Math.min(110, this.box.clientWidth * 0.24);
+    const first = Math.floor(this.box.scrollTop / item) - 1, last = Math.ceil((this.box.scrollTop + h) / item) + 1;
+    for (let i = Math.max(0, first); i <= Math.min(this.box.children.length - 1, last); i++) {
+      const k = Math.min(1, Math.abs((i + 0.5) * item - mid) / (h / 2)), b = this.box.children[i];
+      b.style.transform = `translateX(${(1 - Math.sqrt(1 - k * k * 0.96)) * reach}px)`;
+      b.style.opacity = 1 - 0.92 * k ** 2.4;
+    }
+  },
+};
 
 // ---------- эквалайзер ----------
 const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -726,16 +824,34 @@ const PRESETS = {
 };
 const eqGains = () => (S.eq.on && S.eq.gains.some(Boolean) ? S.eq.gains : []);
 let eqTimer;
+/** Применяет настройку и показывает её во всех открытых эквалайзерах. */
 function eqChanged() {
+  document.querySelectorAll(".eqbox").forEach((b) => b.show());
   clearTimeout(eqTimer);
   eqTimer = setTimeout(() => { engine.setSound(); save(); }, 60);
+}
+function eqBox() {
+  const on = el("input", { type: "checkbox", onchange: (e) => { S.eq.on = e.target.checked; eqChanged(); } });
+  const chips = Object.entries(PRESETS).map(([key, [textContent, gains]]) => Object.assign(el("button", {
+    className: "chip", textContent, onclick: () => { S.eq = { on: true, preset: key, gains: [...gains] }; eqChanged(); } }), { key }));
+  const bands = BANDS.map((_, i) => eqBand(i));
+  const box = el("div", { className: "eqbox" }, el("label", { className: "row" }, on, "Эквалайзер включён"),
+    el("div", { className: "presets" }, ...chips), el("div", { className: "bands" }, ...bands));
+  box.show = () => {
+    on.checked = S.eq.on;
+    box.classList.toggle("off", !S.eq.on);
+    chips.forEach((c) => c.classList.toggle("on", S.eq.on && c.key === S.eq.preset));
+    bands.forEach((b) => b.show());
+  };
+  box.show();
+  return box;
 }
 function eqBand(i) {
   const label = BANDS[i] < 1000 ? BANDS[i] : BANDS[i] / 1000 + "к", value = el("i"), slot = el("span", { className: "slot" }, el("span"));
   const b = el("div", { className: "band", tabIndex: 0 }, value, slot, el("b", { textContent: label }));
   b.setAttribute("role", "slider"); b.setAttribute("aria-label", `${BANDS[i]} Гц`);
   b.setAttribute("aria-valuemin", -12); b.setAttribute("aria-valuemax", 12);
-  const show = () => {
+  b.show = () => {
     const g = S.eq.gains[i];
     b.style.setProperty("--v", (g + 12) / 24);
     value.textContent = g > 0 ? "+" + g : g < 0 ? "−" + -g : "0";
@@ -746,10 +862,7 @@ function eqBand(i) {
     if (g === S.eq.gains[i]) return;
     S.eq.gains = S.eq.gains.with ? S.eq.gains.with(i, g) : S.eq.gains.map((x, k) => (k === i ? g : x));
     Object.assign(S.eq, { on: true, preset: "" });
-    show(); eqChanged();
-    // Экран не перерисовываем, чтобы не оборвать движение пальца.
-    $("#eq-on").checked = true;
-    document.querySelectorAll("#eq-presets .on").forEach((c) => c.classList.remove("on"));
+    eqChanged();
   };
   const drag = (e) => { const r = slot.getBoundingClientRect(); set(12 - ((e.clientY - r.top) / r.height) * 24); };
   slot.onpointerdown = (e) => { slot.setPointerCapture(e.pointerId); drag(e); };
@@ -759,19 +872,12 @@ function eqBand(i) {
     const d = { ArrowUp: 0.5, ArrowDown: -0.5 }[e.key];
     if (d) { e.preventDefault(); e.stopPropagation(); set(S.eq.gains[i] + d); }
   };
-  show();
   return b;
 }
 
 const views = {
   eq() {
-    return [el("h1", { textContent: "Эквалайзер" }),
-      el("label", { className: "row" }, el("input", { id: "eq-on", type: "checkbox", checked: S.eq.on, onchange: (e) => { S.eq.on = e.target.checked; eqChanged(); } }), "Включён"),
-      el("div", { className: "row", id: "eq-presets" }, ...Object.entries(PRESETS).map(([key, [textContent, gains]]) => el("button", {
-        className: "chip" + (S.eq.preset === key ? " on" : ""), textContent,
-        onclick: () => { S.eq = { on: true, preset: key, gains: [...gains] }; eqChanged(); draw(); },
-      }))),
-      el("div", { className: "bands" }, ...BANDS.map((_, i) => eqBand(i))),
+    return [el("h1", { textContent: "Эквалайзер" }), eqBox(),
       el("p", { textContent: "Двигайте полосы вверх и вниз. Если усилить одни частоты, остальные станут чуть тише: так звук не хрипит." })];
   },
   more() {
@@ -780,30 +886,24 @@ const views = {
         icon(ic), el("b", { textContent: name }), el("i", { textContent: note() }), icon("forward"))))];
   },
   wave() {
-    const on = S.wave.on && current(), modes = [["mix", "Разное"], ["known", "Любимое"], ["new", "Незнакомое"]];
+    const on = S.wave.on && current();
     const orb = el("div", { id: "wave", className: on && play.playing ? "live" : "" },
-      el("button", { id: "wave-play", title: on ? "Играть или пауза" : "Включить волну", disabled: waveBusy, onclick: () => (on ? engine.toggle() : startWave()) },
+      el("button", { id: "wave-play", className: waveBusy ? "busy" : "", title: on ? "Играть или пауза" : "Включить волну", onclick: () => (on ? engine.toggle() : startWave()) },
         icon(on && play.playing ? "pause" : "play")),
-      el("h1", { textContent: S.wave.around ? S.wave.around.name : "Моя волна" }),
+      el("h1", { textContent: S.wave.around?.name || WAVES.find(([k]) => k === waveKey())?.[1] || "Моя волна" }),
       el("p", { textContent: waveBusy ? "Подбираю музыку…"
         : on && waveSeeds.length ? "На основе: " + [...new Set(waveSeeds.map((t) => t.artist))].join(", ")
-        : S.wave.around ? "Волна по вашему выбору" : hasTaste() ? "Бесконечная музыка по вашему вкусу" : "Выберите, с чего начать, дальше волна подстроится сама" }),
-      el("div", { className: "row" }, ...modes.map(([mode, textContent]) => el("button", {
-        className: "chip" + (S.wave.mode === mode ? " on" : ""), textContent,
-        onclick: () => { S.wave.mode = mode; save(); rebuildWave(); draw(); },
-      }))),
-      el("div", { className: "row tune" },
-        waveChoice("mood", "Настроение", MOODS), waveChoice("lang", "Язык", LANGS),
-        S.wave.around ? el("button", { className: "chip on", textContent: "Обычная волна", onclick: () => startWave(null) }) : null));
+        : hasTaste() ? "Бесконечная музыка по вашему вкусу" : "Выберите, с чего начать, дальше волна подстроится сама" }));
     // Продолжаем вращение с того же места, когда экран перерисован.
     orb.style.setProperty("--spin", `-${(performance.now() / 1000) % 126}s`);
+    if (hasTaste()) return [el("div", { className: "wave-page" }, wheel.build(!wheel.box || $("#view").dataset.key !== "wave,"), orb)];
     const out = [orb];
     if (!hasTaste()) {
       const input = el("input", { className: "field", placeholder: "Любимый исполнитель или песня", enterKeyHint: "go" });
       out.push(el("form", { className: "row", onsubmit: async (e) => {
         e.preventDefault();
         const query = input.value.trim();
-        if (!query || waveBusy) return;
+        if (!query) return;
         input.blur();
         try {
           const found = await invoke("search", { query, videos: false });
@@ -915,6 +1015,7 @@ function draw() {
   const page = S.pages.at(-1);
   const v = $("#view"), key = [S.tab, S.list, ...S.pages.map((p) => p.id)].join(), top = v.dataset.key === key ? v.scrollTop : 0;
   v.replaceChildren(...(page ? pageView(page) : views[S.tab]()));
+  if (S.tab === "wave" && !page && $("#wheel")) wheel.mount();
   if (page || S.tab in MORE) v.prepend(el("button", { className: "back" + (S.list || page ? " always" : ""), title: "Назад", onclick: goBack }, icon("back")));
   document.body.classList.toggle("on-wave", S.tab === "wave" && !page);
   if (v.dataset.key !== key) {
@@ -1101,20 +1202,26 @@ $("#dislike").onclick = () => {
 const words = { on: false, id: null, lines: [], synced: false, now: -1, touched: 0, cache: new Map() };
 /** Последнее известное место в песне: плеер сообщает его редко, между сообщениями досчитываем сами. */
 let clock = { pos: 0, at: 0 };
-$("#words").onclick = () => {
-  const full = $("#bar").classList.contains("full");
-  words.on = !full || !words.on;
+/** Место обложки в развёрнутом плеере занимает текст песни или эквалайзер. Повторное нажатие возвращает обложку. */
+function openPanel(name) {
+  const full = $("#bar").classList.contains("full"), was = words.on ? "words" : $("#eqpanel").hidden ? "" : "eq";
+  const now = full && was === name ? "" : name;
   if (!full) openPlayer();
-  $("#bar").classList.toggle("words", words.on);
+  words.on = now === "words";
+  $("#bar").classList.toggle("panel", !!now);
   $("#words").classList.toggle("on", words.on);
+  $("#eq-open").classList.toggle("on", now === "eq");
   $("#lyrics").hidden = !words.on;
   $("#shift").hidden = !words.on || !words.synced;
-  if (!words.on) return;
+  $("#eqpanel").hidden = now !== "eq";
+  $("#eqpanel").replaceChildren(...(now === "eq" ? [eqBox()] : []));
+  if (!now) return;
   $("#bar").scrollTo({ top: 0, behavior: "smooth" });
-  animate($("#lyrics"), [{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], 320);
-  words.now = -1;
-  loadWords();
-};
+  animate($(words.on ? "#lyrics" : "#eqpanel"), [{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], 320);
+  if (words.on) { words.now = -1; loadWords(); }
+}
+$("#words").onclick = () => openPanel("words");
+$("#eq-open").onclick = () => openPanel("eq");
 async function loadWords() {
   const t = current(), box = $("#lyrics");
   if (!t || words.id === t.id) return;
