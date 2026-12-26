@@ -210,8 +210,11 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px;
 #wheel .on b { color: #d9c5ff; text-shadow: 0 0 18px rgb(176 134 255 / .9); }
 #wheel .on :is(svg, img) { scale: 1.16; }
 /* Настройки волны на телефоне: ряд карточек по пологой дуге */
-#wheel.flat { --item: 138px; --high: 158px; flex: none; display: flex; align-items: flex-start; width: 100%; height: calc(var(--high) + 62px); margin-top: -8px; padding: 0; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; scroll-snap-type: x proximity; }
-#wheel.flat button { position: relative; flex: none; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 0; width: var(--item); height: var(--high); margin: 26px 0 0; padding: 0 16px 15px; text-align: center; border-radius: 0; opacity: 1; isolation: isolate; scroll-snap-align: center; transform-origin: 50% 100%; transition: none; }
+#wheel.flat { --item: 138px; --high: 158px; flex: none; width: 100%; height: calc(var(--high) + 62px); margin-top: -8px; overflow: hidden; touch-action: none; cursor: grab; contain: layout style paint; }
+#wheel.flat:active { cursor: grabbing; }
+#wheel.flat button { position: absolute; top: 26px; left: 50%; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 0; width: var(--item); height: var(--high); margin: 0 0 0 calc(var(--item) / -2); padding: 0 16px 15px; text-align: center; border-radius: 0; opacity: 1; isolation: isolate; transform-origin: 50% 100%; transition: none; will-change: transform; cursor: inherit; touch-action: none; }
+#wheel.flat button:active { scale: none; }
+#wheel.flat button > * { pointer-events: none; }
 #wheel.flat button::before, #wheel.flat button::after { content: ""; position: absolute; z-index: -2; inset: 0 6px; border-radius: 34px; }
 #wheel.flat button::before { border: 1px solid rgb(255 255 255 / .3);
   background: radial-gradient(85% 60% at 22% 0%, rgb(255 255 255 / .5), transparent 70%), radial-gradient(90% 65% at 100% 100%, rgb(255 255 255 / .16), transparent 70%), linear-gradient(165deg, var(--top), var(--low) 82%);
@@ -233,15 +236,6 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px;
 /* «Встряхнуть» и язык: стекло вместо цвета */
 #wheel.flat .plain::before { background: linear-gradient(160deg, rgb(255 255 255 / .2), rgb(160 120 255 / .12)), rgb(26 18 44 / .55); box-shadow: inset 0 1px 1px rgb(255 255 255 / .25); }
 #wheel.flat .plain svg:not(.back) { fill: #dcc9ff !important; }
-/* Дугу рисует сама прокрутка: движение идёт вровень с пальцем */
-@supports (animation-timeline: view(inline)) {
-  #wheel.flat button { animation: arc linear both; animation-timeline: view(inline); }
-}
-@keyframes arc {
-  0% { translate: 0 28px; rotate: 7deg; } 25% { translate: 0 7px; rotate: 3.5deg; } 50% { translate: 0 0; rotate: 0deg; }
-  75% { translate: 0 7px; rotate: -3.5deg; } 100% { translate: 0 28px; rotate: -7deg; }
-}
-
 #wave { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 #view > #wave { padding-top: max(24px, 9vh); }
 #wave h1 { margin: 52px 0 6px; font-size: 32px; }
@@ -313,6 +307,8 @@ dialog .field { width: 100%; margin-bottom: 8px; text-align: center; }
   .on-wave #view { padding: var(--top) 0 calc(180px + var(--bottom)); -webkit-mask-image: none; mask-image: none; overflow: hidden; display: flex; flex-direction: column; }
   .on-wave #view > #wave { padding: 9vh 14px 0; overflow-y: auto; }
   .on-wave #view > form { padding: 0 14px; }
+  /* Размытие под стеклом телефон пересчитывал бы на каждый кадр движения. Фон здесь и так размыт, разницы не видно */
+  .on-wave #nav, .on-wave #bar:not(.full) { -webkit-backdrop-filter: none; backdrop-filter: none; background: linear-gradient(160deg, rgb(255 255 255 / .13), rgb(150 110 240 / .1)), rgb(24 18 40 / .74); }
   .wave-page { flex: 1; min-height: 0; height: auto; display: flex; flex-direction: column; }
   .wave-page #wave { order: -1; flex: 1; min-height: 0; justify-content: center; padding: 20px 14px 0; }
   .wave-page #wave-play { width: min(150px, 20vh); height: min(150px, 20vh); }

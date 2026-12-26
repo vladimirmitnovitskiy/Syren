@@ -512,7 +512,7 @@ let waveSeeds = [], waveBusy = false, waveNo = 0;
 async function startWave(around) {
   if (around !== undefined) {
     Object.assign(S.wave, { on: false, around, mood: "", mode: "mix" });
-    wheel.pos = null;
+    cards.pos = wheel.pos = null;
     go("wave");
   }
   // Пока волна подбирается, можно выбрать другую: важен только последний выбор.
@@ -753,14 +753,14 @@ function topArtists(count) {
 }
 const narrow = matchMedia("(max-width: 900px)");
 const waveName = () => S.wave.around?.name || WAVES.find(([k]) => k === waveKey())?.[1] || "Моя волна";
-narrow.addEventListener("change", () => { wheel.pos = null; if (S.tab === "wave") draw(); });
+narrow.addEventListener("change", () => { cards.pos = wheel.pos = null; if (S.tab === "wave") draw(); });
 const waveNote = () => (waveBusy ? "Подбираю музыку…"
   : S.wave.on && current() && waveSeeds.length ? "На основе: " + [...new Set(waveSeeds.map((t) => t.artist))].join(", ")
   : hasTaste() ? "Бесконечная музыка по вашему вкусу" : "Выберите, с чего начать, дальше волна подстроится сама");
 /** Обновляет открытый экран волны на месте, чтобы не обрывать прокрутку. */
 function refreshWave() {
   const page = $(".wave-page");
-  if (!page || !wheel.refresh()) return false;
+  if (!page || !picker().refresh()) return false;
   const on = S.wave.on && current(), b = $("#wave-play");
   page.querySelector("h1").textContent = waveName();
   page.querySelector("p").textContent = waveNote();
@@ -776,77 +776,208 @@ const waveKey = () => (S.wave.around ? "a:" + S.wave.around.name : S.wave.mood |
 /** Цвета карточек на телефоне: верх и низ. */
 const PAIRS = { mix: ["#c4a2ff", "#6433e8"], energy: ["#ffd45e", "#f2641a"], calm: ["#6fe9d6", "#0b7f94"], known: ["#ff8f94", "#cf1650"], sad: ["#83b8ff", "#2743cf"],
   party: ["#ff7be3", "#7420d8"], new: ["#8fdcff", "#5a37ee"], workout: ["#ff9d62", "#d32a22"], romance: ["#ffa9c4", "#b41b72"], focus: ["#93e88f", "#0c7f63"], sleep: ["#8577ff", "#1b1360"] };
-/** Дугу двигает сама прокрутка, без скрипта, если система это умеет. */
-const nativeArc = CSS.supports("animation-timeline: view(inline)");
 const GLOWS = { lilac: "#a87dff", pink: "#f0469f", blue: "#4b7dff", teal: "#20bfa9", gold: "#ff9d3c", red: "#ff4f64", night: "#5a3fd6" };
-/** Настройки волны: на ПК вертикальная дуга, на телефоне карточки, которые листаются вбок. Крутятся по кругу: список повторён несколько раз. */
-const wheel = {
-  get flat() { return this.box.classList.contains("flat"); },
-  get size() { return this.flat ? this.box.clientWidth : this.box.clientHeight; },
-  get at() { return this.flat ? this.box.scrollLeft : this.box.scrollTop; },
-  set at(v) { if (this.flat) this.box.scrollLeft = v; else this.box.scrollTop = v; },
-  COPIES: 5, box: null, pos: null, artists: [], idle: 0,
-  items() {
-    const list = WAVES.map(([key, text, shape, color, patch]) => ({ key, text, shape, color, run: () => setWave(patch) }));
-    this.artists.forEach((a, i) => list.splice(3 + i * 4, 0, { key: "a:" + a.name, text: a.name, note: "Исполнитель", img: a.tracks[0].thumb, run: () => setWave({ around: a }) }));
-    const own = S.wave.around;
-    if (own && !list.some((x) => x.key === waveKey())) list.splice(1, 0, { key: waveKey(), text: own.name, note: "Ваш выбор", img: own.tracks[0].thumb, run: () => setWave({ around: own }) });
-    list.push({ key: "shake", plain: true, text: "Встряхнуть волну", shape: "shake", color: "lilac", run: () => {
-      radios.clear();
-      const { mode, mood, around } = S.wave;
-      setWave({ mode, mood, around });
-    } });
-    const lang = LANGS.find(([v]) => v === S.wave.lang)[1];
-    list.push({ key: "lang", plain: true, text: S.wave.lang ? lang : "Выбрать язык", note: S.wave.lang ? "Язык" : "", shape: "globe", color: "blue", run: () =>
-      choose("Язык песен", LANGS.map(([v, name]) => [(v === S.wave.lang ? "✓ " : "") + name, () => { S.wave.lang = v; save(); rebuildWave(); draw(); }])) });
-    return list;
-  },
-  sign: (list) => narrow.matches + "|" + list.map((x) => x.key + x.text + (x.note || "")).join("|"),
+let waveArtists = [];
+/** Всё, что можно выбрать для волны. */
+function waveItems() {
+  const list = WAVES.map(([key, text, shape, color, patch]) => ({ key, text, shape, color, run: () => setWave(patch) }));
+  waveArtists.forEach((a, i) => list.splice(3 + i * 4, 0, { key: "a:" + a.name, text: a.name, note: "Исполнитель", img: a.tracks[0].thumb, run: () => setWave({ around: a }) }));
+  const own = S.wave.around;
+  if (own && !list.some((x) => x.key === waveKey())) list.splice(1, 0, { key: waveKey(), text: own.name, note: "Ваш выбор", img: own.tracks[0].thumb, run: () => setWave({ around: own }) });
+  list.push({ key: "shake", plain: true, text: "Встряхнуть волну", shape: "shake", color: "lilac", run: () => {
+    radios.clear();
+    const { mode, mood, around } = S.wave;
+    setWave({ mode, mood, around });
+  } });
+  const lang = LANGS.find(([v]) => v === S.wave.lang)[1];
+  list.push({ key: "lang", plain: true, text: S.wave.lang ? lang : "Выбрать язык", note: S.wave.lang ? "Язык" : "", shape: "globe", color: "blue", run: () =>
+    choose("Язык песен", LANGS.map(([v, name]) => [(v === S.wave.lang ? "✓ " : "") + name, () => { S.wave.lang = v; save(); rebuildWave(); draw(); }])) });
+  return list;
+}
+function waveButton(x, onclick) {
+  const pic = x.shape ? icon("x") : el("img", { src: x.img || "", alt: "", draggable: false });
+  if (x.shape) { pic.firstChild.setAttribute("href", "#w-" + x.shape); pic.style.fill = `url(#g-${x.color})`; pic.style.setProperty("--glow", GLOWS[x.color]); }
+  const b = el("button", { className: (x.key === waveKey() ? "on" : "") + (x.plain ? " plain" : ""), onclick }, pic,
+    el("span", {}, x.note ? el("i", { textContent: x.note }) : null, el("b", { textContent: x.text })));
+  b.dataset.key = x.key;
+  return b;
+}
+/** Общее для обоих видов: состав и выделение. */
+const waveRow = {
+  box: null, pos: null, goal: null,
+  sign: (list) => list.map((x) => x.key + x.text + (x.note || "")).join("|"),
   /** Обновляет выделение на месте. Возвращает false, если состав изменился и ряд надо собрать заново. */
   refresh() {
-    if (!this.box?.isConnected || this.sig !== this.sign(this.items())) return false;
+    if (!this.box?.isConnected || this.sig !== this.sign(waveItems())) return false;
     for (const b of this.box.children) b.classList.toggle("on", b.dataset.key === waveKey());
     return true;
   },
-  center(i) {
-    this.box.scrollTo({ [this.flat ? "left" : "top"]: (i + 0.5) * (this.period / this.count) - this.size / 2, behavior: calm.matches ? "instant" : "smooth" });
-  },
+};
+
+/**
+ * Телефон: карточки по кругу. Обычной прокрутки здесь нет: положение `pos` (номер карточки в середине, дробный)
+ * ведёт палец, а после броска — пружина с затуханием. Каждый кадр двигаются только видимые карточки.
+ */
+const cards = { ...waveRow, STIFF: 5.6,
   build(fresh) {
-    if (fresh) this.artists = topArtists(4);
-    const list = this.items();
+    if (fresh) waveArtists = topArtists(4);
+    const list = waveItems(), kept = this.box && this.pos !== null ? this.box.children[this.near()]?.dataset.key : null, rest = this.pos === null ? 0 : this.pos - Math.round(this.pos);
+    cancelAnimationFrame(this.frame);
+    this.glide = null;
     this.count = list.length;
     this.sig = this.sign(list);
-    this.box = el("div", { id: "wheel", className: narrow.matches ? "flat" : "", onscroll: () => this.scrolled() });
-    // Колесо мыши в узком окне листает карточки вбок.
-    this.box.addEventListener("wheel", (e) => { if (this.flat && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); this.at += e.deltaY; } }, { passive: false });
-    for (let c = 0; c < this.COPIES; c++) for (const x of list) {
-      const pic = x.shape ? icon("x") : el("img", { src: x.img || "", alt: "" });
-      if (x.shape) { pic.firstChild.setAttribute("href", "#w-" + x.shape); pic.style.fill = `url(#g-${x.color})`; pic.style.setProperty("--glow", GLOWS[x.color]); }
-      const b = el("button", { className: (x.key === waveKey() ? "on" : "") + (x.plain ? " plain" : ""), onclick: (e) => {
-        if (!x.plain) { this.goal = { key: x.key, copy: c }; this.center([...this.box.children].indexOf(e.currentTarget)); }
-        x.run();
-      } }, pic,
-        el("span", {}, x.note ? el("i", { textContent: x.note }) : null, el("b", { textContent: x.text })));
-      b.dataset.key = x.key;
-      const [top, low] = PAIRS[x.key] || PAIRS.mix;
+    this.box = el("div", { id: "wheel", className: "flat" });
+    list.forEach((x, i) => {
+      const b = waveButton(x, () => { if (!x.plain) { this.goal = x.key; this.go(i); } x.run(); }), [top, low] = PAIRS[x.key] || PAIRS.mix;
       b.style.setProperty("--top", top); b.style.setProperty("--low", low);
       // Крупный бледный повтор иконки в углу карточки придаёт ей глубину.
-      if (x.shape && !x.plain && narrow.matches) { const back = pic.cloneNode(true); back.classList.add("back"); b.prepend(el("span", { className: "deco" }, back)); }
-      if (x.img && narrow.matches) b.classList.add("photo");
+      if (x.shape && !x.plain) { const back = b.firstChild.cloneNode(true); back.classList.add("back"); b.prepend(el("span", { className: "deco" }, back)); }
+      if (x.img) b.classList.add("photo");
+      this.box.append(b);
+    });
+    // Состав мог измениться: оставляем в середине ту же карточку, что и была.
+    const same = list.findIndex((x) => x.key === kept);
+    if (this.pos !== null) this.pos = same < 0 ? null : same + rest;
+    this.listen();
+    return this.box;
+  },
+  near() { return ((Math.round(this.pos) % this.count) + this.count) % this.count; },
+  mount() {
+    this.item = this.box.firstChild.offsetWidth;
+    this.width = this.box.clientWidth;
+    const keys = [...this.box.children].map((b) => b.dataset.key);
+    if (this.pos === null) this.pos = Math.max(0, keys.indexOf(waveKey()));
+    this.render();
+    if (this.goal) { const i = keys.indexOf(this.goal); this.goal = null; if (i >= 0) this.go(i); }
+  },
+  /** Расставляет карточки по пологой дуге вокруг середины. */
+  render() {
+    const n = this.count, half = this.width / 2, reach = half / this.item + 1.6;
+    for (let i = 0; i < n; i++) {
+      let d = (i - this.pos) % n;
+      if (d > n / 2) d -= n; else if (d < -n / 2) d += n;
+      const b = this.box.children[i], seen = Math.abs(d) < reach;
+      if (b.seen !== seen) { b.seen = seen; b.style.visibility = seen ? "" : "hidden"; }
+      if (!seen) continue;
+      const x = d * this.item, k = x / half, size = 1.05 - 0.09 * Math.min(1, Math.abs(d));
+      b.style.transform = `translate3d(${x.toFixed(2)}px, ${(17 * k * k).toFixed(2)}px, 0) rotate(${(4.5 * k).toFixed(3)}deg) scale(${size.toFixed(4)})`;
+    }
+  },
+  /** Плавно доводит до `to`, подхватывая нынешнюю скорость. */
+  spring(to, speed = this.speed(), stiff = this.STIFF) {
+    if (calm.matches) { this.pos = to; this.render(); return; }
+    const from = this.pos - to;
+    this.glide = { to, a: from, b: speed + stiff * from, stiff, since: performance.now() };
+    cancelAnimationFrame(this.frame);
+    const step = (now) => {
+      const g = this.glide;
+      if (!g || !this.box.isConnected) return;
+      const t = Math.max(0, now - g.since) / 1000, fade = Math.exp(-g.stiff * t), left = (g.a + g.b * t) * fade;
+      this.pos = g.to + left;
+      if (Math.abs(left) < 0.0008 && t > 0.1) { this.pos = this.wrap(g.to); this.glide = null; }
+      this.render();
+      if (this.glide) this.frame = requestAnimationFrame(step);
+    };
+    this.frame = requestAnimationFrame(step);
+  },
+  wrap(p) { return ((p % this.count) + this.count) % this.count; },
+  /** Нынешняя скорость пружины, карточек в секунду. */
+  speed() {
+    const g = this.glide;
+    if (!g) return 0;
+    const t = (performance.now() - g.since) / 1000;
+    return (g.b - g.stiff * (g.a + g.b * t)) * Math.exp(-g.stiff * t);
+  },
+  /** Едет к карточке `i` кратчайшим путём. */
+  go(i) {
+    const base = this.glide ? this.glide.to : this.pos;
+    let d = (i - this.pos) % this.count;
+    if (d > this.count / 2) d -= this.count; else if (d < -this.count / 2) d += this.count;
+    if (Math.abs(this.pos + d - base) > 0.001 || !this.glide) this.spring(this.pos + d, this.speed(), 8);
+  },
+  listen() {
+    const box = this.box;
+    let touch = null, dragged = false;
+    box.addEventListener("pointerdown", (e) => {
+      if (e.button || touch) return;
+      // Коснулись на ходу: ряд сразу останавливается под пальцем.
+      dragged = !!this.glide && Math.abs(this.speed()) > 0.6;
+      this.glide = null; cancelAnimationFrame(this.frame);
+      touch = { id: e.pointerId, x: e.clientX, pos: this.pos, moved: false, trail: [[e.timeStamp, e.clientX]] };
+    });
+    box.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== touch?.id) return;
+      const dx = e.clientX - touch.x;
+      if (!touch.moved) {
+        if (Math.abs(dx) < 6) return;
+        touch.moved = dragged = true;
+        // Отсчёт с этого места, чтобы ряд не прыгал на порог.
+        touch.x = e.clientX; touch.pos = this.pos;
+        try { box.setPointerCapture(e.pointerId); } catch { /* палец уже подняли */ }
+        return;
+      }
+      touch.trail.push([e.timeStamp, e.clientX]);
+      while (touch.trail.length > 2 && e.timeStamp - touch.trail[0][0] > 90) touch.trail.shift();
+      this.pos = touch.pos - dx / this.item;
+      if (!touch.frame) touch.frame = requestAnimationFrame(() => { if (touch) touch.frame = 0; this.render(); });
+    });
+    const end = (e) => {
+      if (e.pointerId !== touch?.id) return;
+      const [t0, x0] = touch.trail[0], [t1, x1] = touch.trail.at(-1), still = e.timeStamp - t1 > 90;
+      const speed = !touch.moved || still || t1 - t0 < 8 ? 0 : -(x1 - x0) / this.item / ((t1 - t0) / 1000);
+      touch = null;
+      // Куда докатится ряд с такой скоростью; встаём ровно на карточку.
+      const far = Math.max(-this.count * 0.45, Math.min(this.count * 0.45, (speed * 2) / this.STIFF));
+      let to = Math.round(this.pos + far);
+      if (Math.abs(speed) > 1.2 && to === Math.round(this.pos) && Math.sign(to - this.pos) !== Math.sign(speed)) to += Math.sign(speed);
+      this.spring(to, speed);
+    };
+    box.addEventListener("pointerup", end);
+    box.addEventListener("pointercancel", end);
+    // После перетаскивания отпускание пальца не должно выбирать карточку.
+    box.addEventListener("click", (e) => { if (dragged) { e.preventDefault(); e.stopPropagation(); dragged = false; } }, true);
+    box.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY, to = (this.glide ? this.glide.to : this.pos) + d / this.item;
+      this.spring(to);
+      clearTimeout(this.idle);
+      this.idle = setTimeout(() => this.spring(Math.round(this.glide ? this.glide.to : this.pos)), 140);
+    }, { passive: false });
+    box.addEventListener("keydown", (e) => {
+      const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (d) { e.preventDefault(); e.stopPropagation(); this.spring(Math.round(this.glide ? this.glide.to : this.pos) + d); }
+    });
+  },
+};
+
+/** ПК: вертикальная дуга с обычной прокруткой. Крутится по кругу: список повторён несколько раз. */
+const wheel = { ...waveRow, COPIES: 5, idle: 0,
+  build(fresh) {
+    if (fresh) waveArtists = topArtists(4);
+    const list = waveItems();
+    this.count = list.length;
+    this.sig = this.sign(list);
+    this.box = el("div", { id: "wheel", onscroll: () => this.scrolled() });
+    for (let c = 0; c < this.COPIES; c++) for (const x of list) {
+      const b = waveButton(x, (e) => {
+        if (!x.plain) { this.goal = { key: x.key, copy: c }; this.center([...this.box.children].indexOf(e.currentTarget)); }
+        x.run();
+      });
       if (c !== Math.floor(this.COPIES / 2)) { b.tabIndex = -1; b.setAttribute("aria-hidden", "true"); }
       this.box.append(b);
     }
     return this.box;
   },
+  center(i) { this.box.scrollTo({ top: (i + 0.5) * (this.period / this.count) - this.box.clientHeight / 2, behavior: calm.matches ? "instant" : "smooth" }); },
   /** После вставки на экран: возвращает прокрутку на место. */
   mount() {
-    const item = this.flat ? this.box.firstChild.offsetWidth : this.box.firstChild.offsetHeight, half = Math.floor(this.COPIES / 2);
+    const item = this.box.firstChild.offsetHeight, half = Math.floor(this.COPIES / 2);
     this.period = item * this.count;
     if (this.pos === null) {
       const at = Math.max(0, [...this.box.children].slice(0, this.count).findIndex((b) => b.classList.contains("on")));
-      this.pos = half * this.period + (at + 0.5) * item - this.size / 2;
+      this.pos = half * this.period + (at + 0.5) * item - this.box.clientHeight / 2;
     }
-    this.at = this.pos;
+    this.box.scrollTop = this.pos;
     this.bend();
     if (!this.goal) return;
     // Выбранное плавно встаёт в середину; экран за это время может перерисоваться, поэтому цель помним.
@@ -856,30 +987,31 @@ const wheel = {
   },
   scrolled() {
     if (!this.box.isConnected) return;
-    this.pos = this.at;
-    if (!this.flat || !nativeArc) { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(() => this.bend()); }
+    this.pos = this.box.scrollTop;
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(() => this.bend());
     clearTimeout(this.idle);
     // Когда остановились, незаметно возвращаемся к средней копии, чтобы круг не кончался.
     this.idle = setTimeout(() => {
       this.goal = null;
       if (!this.box.isConnected) return;
-      const half = Math.floor(this.COPIES / 2), turns = Math.round(this.pos / this.period - half - 0.5 + this.size / 2 / this.period);
-      if (turns) this.at = this.pos -= turns * this.period;
+      const half = Math.floor(this.COPIES / 2), turns = Math.round(this.pos / this.period - half - 0.5 + this.box.clientHeight / 2 / this.period);
+      if (turns) this.box.scrollTop = this.pos -= turns * this.period;
     }, 180);
   },
-  /** Выгибает список дугой: на ПК середина слева, а края гаснут; на телефоне середина выше краёв. */
+  /** Выгибает список: середина слева, края уходят вправо и гаснут. */
   bend() {
-    if (this.flat && nativeArc) return;
-    const flat = this.flat, h = this.size, item = this.period / this.count, at = this.at, mid = at + h / 2;
-    const reach = flat ? 26 : Math.min(110, this.box.clientWidth * 0.24), first = Math.floor(at / item) - 1, last = Math.ceil((at + h) / item) + 1;
+    const h = this.box.clientHeight, item = this.period / this.count, at = this.box.scrollTop, mid = at + h / 2;
+    const reach = Math.min(110, this.box.clientWidth * 0.24), first = Math.floor(at / item) - 1, last = Math.ceil((at + h) / item) + 1;
     for (let i = Math.max(0, first); i <= Math.min(this.box.children.length - 1, last); i++) {
-      const side = ((i + 0.5) * item - mid) / (h / 2), k = Math.min(1, Math.abs(side)), b = this.box.children[i];
-      const shift = (1 - Math.sqrt(1 - k * k * 0.96)) * reach;
-      b.style.transform = flat ? `translateY(${shift}px) rotate(${Math.max(-1, Math.min(1, side)) * 6}deg)` : `translateX(${shift}px)`;
-      b.style.opacity = flat ? 1 : 1 - 0.92 * k ** 2.4;
+      const k = Math.min(1, Math.abs((i + 0.5) * item - mid) / (h / 2)), b = this.box.children[i];
+      b.style.transform = `translateX(${(1 - Math.sqrt(1 - k * k * 0.96)) * reach}px)`;
+      b.style.opacity = 1 - 0.92 * k ** 2.4;
     }
   },
 };
+const picker = () => (narrow.matches ? cards : wheel);
+addEventListener("resize", () => { if ($("#wheel.flat")) cards.mount(); });
 
 // ---------- эквалайзер ----------
 const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -955,14 +1087,14 @@ const views = {
   },
   wave() {
     const on = S.wave.on && current();
-    const fresh = !wheel.box || wheel.flat !== narrow.matches || $("#view").dataset.key !== "wave,";
+    const fresh = !picker().box || $("#view").dataset.key !== "wave,";
     const orb = el("div", { id: "wave", className: on && play.playing ? "live" : "" },
       el("button", { id: "wave-play", className: waveBusy ? "busy" : "", title: on ? "Играть или пауза" : "Включить волну", onclick: () => (on ? engine.toggle() : startWave()) },
         icon(on && play.playing ? "pause" : "play")),
       el("h1", { textContent: waveName() }), el("p", { textContent: waveNote() }));
     // Продолжаем вращение с того же места, когда экран перерисован.
     orb.style.setProperty("--spin", `-${(performance.now() / 1000) % 126}s`);
-    if (hasTaste()) return [el("div", { className: "wave-page" }, wheel.build(fresh), orb)];
+    if (hasTaste()) return [el("div", { className: "wave-page" }, picker().build(fresh), orb)];
     const out = [orb];
     if (!hasTaste()) {
       const input = el("input", { className: "field", placeholder: "Любимый исполнитель или песня", enterKeyHint: "go" });
@@ -1083,7 +1215,7 @@ function draw() {
   if (S.tab === "wave" && !page && v.dataset.key === key && refreshWave()) return;
   v.replaceChildren(...(page ? pageView(page) : views[S.tab]()));
   document.body.classList.toggle("on-wave", S.tab === "wave" && !page);
-  if (S.tab === "wave" && !page && $("#wheel")) wheel.mount();
+  if (S.tab === "wave" && !page && $("#wheel")) picker().mount();
   if (page || S.tab in MORE) v.prepend(el("button", { className: "back" + (S.list || page ? " always" : ""), title: "Назад", onclick: goBack }, icon("back")));
   if (v.dataset.key !== key) {
     // Едем в ту сторону, где на панели лежит новая вкладка.

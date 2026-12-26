@@ -104,12 +104,25 @@ try:
     edge = pixels(D + "/mood.png", [(3, 90), (30, 90), (360, 90), (387, 90)])
     check("фон без тёмной каймы", abs(edge[0] - edge[1]) < 15 and abs(edge[2] - edge[3]) < 15 or edge, True)
     check("подписи помещаются в карточки", js("return [...document.querySelectorAll('#wheel button')].filter(b=>{const t=b.querySelector('b');return t.scrollWidth>t.clientWidth+1||t.offsetHeight>40}).map(b=>b.textContent).slice(0,3)"), [])
-    check("карточки стоят дугой", js(IN + "const y=v.map(e=>e.getBoundingClientRect().top);return y[0]>Math.min(...y)+2&&y.at(-1)>Math.min(...y)+2"), True)
-    js("window.keep=document.querySelector('#wheel'); wheel.at+=500"); time.sleep(.6); at = js("return wheel.at")
-    js("S.queue.push(cat[40]); draw(); draw()"); time.sleep(.2)
-    check("догрузка очереди не сбивает прокрутку", js(f"return [document.querySelector('#wheel')===keep, Math.abs(wheel.at-{at})<3]"), [True, True])
-    spin = lambda: [js(f"wheel.at+={d}; return 1") and (time.sleep(.35) or js(IN + "return v.length>=3")) for d in (1500, 1500, 1500, -1500, -1500, -1500, -1500, -1500)]
-    check("карточки крутятся по кругу", all(spin()), True)
+    check("карточки стоят дугой", js(IN + "const y=v.map(e=>e.getBoundingClientRect()).sort((a,b)=>a.left-b.left).map(r=>r.top);return y[0]>Math.min(...y)+2&&y.at(-1)>Math.min(...y)+2"), True)
+    js("window.keep=document.querySelector('#wheel'); cards.spring(cards.pos+3)"); time.sleep(.2)
+    js("S.queue.push(cat[40]); draw(); draw()"); mid = js("return [document.querySelector('#wheel')===keep, !!cards.glide]"); time.sleep(2.4)
+    check("догрузка очереди не обрывает движение", mid + [js("return !cards.glide && Number.isInteger(cards.pos)")], [True, True, True])
+    # Бросок пальцем: ряд должен ехать без рывков и встать ровно на карточку.
+    js("""window.log=[]; const box=document.querySelector('#wheel'), r=box.getBoundingClientRect(), y=r.top+80, was=S.wave.mood;
+      const ev=(t,x)=>box.dispatchEvent(new PointerEvent(t,{bubbles:true,cancelable:true,pointerId:7,button:t==='pointermove'?-1:0,clientX:x,clientY:y}));
+      window.start=cards.pos; let raw=cards.pos, last=null; const old=cards.render; cards.render=function(){ log.push([performance.now(),this.pos]); old.call(this); };
+      ev('pointerdown',300); let x=300, n=0; const t=setInterval(()=>{ x-=14; ev('pointermove',x); if(++n>9){ clearInterval(t); ev('pointerup',x); box.children[cards.near()].click(); } },16);
+      setTimeout(()=>{ cards.render=old; window.clicked=S.wave.mood!==was; },3200);""")
+    time.sleep(3.6)
+    fling = js("""const n=cards.count, p=log.map(l=>l[1]); for(let i=1;i<p.length;i++){ while(p[i]-p[i-1]>n/2)p[i]-=n; while(p[i]-p[i-1]<-n/2)p[i]+=n; }
+      const step=p.slice(1).map((v,i)=>v-p[i]), dt=log.slice(1).map((l,i)=>l[0]-log[i][0]), v=step.map((s,i)=>s/Math.max(8,dt[i]));
+      return {far:p.at(-1)-p[0], back:Math.min(...step), whole:Number.isInteger(cards.pos), frames:p.length, clicked, jump:Math.max(...v.slice(12).map((x,i)=>x-(v[11+i]??x)))}""")
+    print("     бросок:", fling)
+    check("бросок плавный", [fling["far"] > 2, fling["back"] > -0.01, fling["whole"], fling["frames"] > 40, fling["clicked"], fling["jump"] < 0.004], [True, True, True, True, False, True])
+    full = js("""let ok=true; for(let i=0;i<60;i++){ cards.pos=i*1.37-20; cards.render(); const r=document.querySelector('#wheel').getBoundingClientRect(), v=[...document.querySelectorAll('#wheel button')].filter(b=>b.style.visibility!=='hidden').map(b=>b.getBoundingClientRect()).sort((a,b)=>a.left-b.left);
+      if (v[0].left>r.left||v.at(-1).right<r.right||v.some((q,i)=>i&&q.left-v[i-1].right>12)) ok=false; } cards.pos=0; cards.render(); return ok""")
+    check("карточки идут по кругу без пустот", full, True)
     js("[...document.querySelectorAll('#wheel button')].find(b=>b.dataset.key==='sad').click()"); time.sleep(1.2); shot("sad")
     check("настроение включается нажатием", js("return [S.wave.on, S.wave.mood, document.querySelector('#wave h1').textContent, document.querySelector('#wheel .on').dataset.key, S.queue.length>5]"), [True, "sad", "Грустное", "sad", True])
     check("выбранное встаёт в середину", js("const b=document.querySelector('#wheel'),m=b.clientWidth/2;return [...b.querySelectorAll('.on')].some(e=>{const r=e.getBoundingClientRect();return Math.abs((r.left+r.right)/2-m)<12})"), True)
@@ -123,7 +136,8 @@ try:
     js("document.querySelector('#words').click()"); time.sleep(.6); js("document.querySelector('#close').click()"); time.sleep(.8); three = js("return [document.querySelector('#words').className, words.on]")
     check("свёрнутый плеер не помнит открытую панель", [one, two, three], [["full panel", 10], ["", ""], ["", False]])
     check("на ПК вертикальная дуга", js(IN + "const x=v.map(e=>e.getBoundingClientRect().left);return [b.className, x[0]>Math.min(...x)+5]"), ["", True])
-    check("дуга крутится по кругу", all(spin()), True)
+    spin = [js(f"document.querySelector('#wheel').scrollTop+={d}; return 1") and (time.sleep(.35) or js(IN + "return v.length>=3")) for d in (1500, 1500, 1500, -1500, -1500, -1500, -1500, -1500)]
+    check("дуга крутится по кругу", all(spin), True)
     rq("POST", P + "/window/rect", {"width": 390, "height": 800}); time.sleep(.8)
     js("openPlayer()"); time.sleep(.6)
     js("engine.seek(20)"); time.sleep(.5); i = js("return S.index")
