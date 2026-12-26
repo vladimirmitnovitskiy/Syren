@@ -6,6 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/android-env.sh
 source scripts/release-env.sh
+# Библиотеки от прошлых сборок, например для эмулятора, не должны попасть в файл.
+rm -rf src-tauri/gen/android/app/src/main/jniLibs
 (cd src-tauri && cargo tauri android build --apk --target aarch64)
 bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 key=$HOME/Android/syren-release.jks

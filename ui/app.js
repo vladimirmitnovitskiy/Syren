@@ -3,10 +3,10 @@ const invoke = window.__TAURI__.core.invoke;
 const $ = (s) => document.querySelector(s);
 
 const S = {
-  tab: "wave", query: "", results: [], artists: [], find: "songs", busy: false, list: null, pages: [], saved: [], loggedIn: false,
+  tab: "wave", query: "", results: [], artists: [], playlists: [], find: "songs", busy: false, list: null, pages: [], saved: [], loggedIn: false,
   queue: [], index: -1, repeat: "off", radio: true, volume: 1, favs: [], lists: [],
   // Волна: включена ли, режим, с чего начали; что слушали; что скрыли.
-  wave: { on: false, mode: "mix", start: [], mood: "", lang: "", around: null }, stats: {}, banned: { tracks: [], artists: [] }, uncensored: true,
+  wave: { on: false, mode: "mix", start: [], mood: "", activity: "", lang: "", around: null }, stats: {}, banned: { tracks: [], artists: [] }, uncensored: true,
   // Версии, выбранные вручную: трек -> загрузка.
   versions: {},
   // Те же данные со временем изменений: по ним сливаются разные устройства.
@@ -69,7 +69,7 @@ async function checkUpdate(asked) {
   } catch (e) { if (asked) toast(String(e)); return; }
   cloudChanged();
   // Сами напоминаем о каждой версии один раз; дальше она ждёт в «Аккаунте».
-  if (!asked && upd.found && S.toldVersion !== upd.found.version && !dialog.open) {
+  if (!asked && upd.found && S.toldVersion !== upd.found.version && !dialog.open && !tune.open) {
     S.toldVersion = upd.found.version; save();
     choose(`Вышел Syren ${upd.found.version}${upd.found.notes ? "\n\n" + upd.found.notes : ""}`,
       [["Обновить", installUpdate], ["Позже", () => {}]]);
@@ -121,7 +121,7 @@ function takeDoc(merged) {
   if (S.list && !S.lists.some((l) => l.id === S.list)) S.list = null;
   save(); drawBar();
   // Открытый поиск и текст в нём не трогаем.
-  if (!S.pages.length && S.tab !== "search" && !dialog.open) draw();
+  if (!S.pages.length && S.tab !== "search" && !dialog.open && !tune.open) draw();
 }
 async function syncNow() {
   clearTimeout(cloud.timer);
@@ -149,7 +149,7 @@ function cloudChanged() {
   // Причина неудачи должна быть видна, даже если открыт другой экран.
   if (cloud.error && cloud.error !== cloud.told) toast(cloud.error);
   cloud.told = cloud.error;
-  if (S.tab === "settings" && !S.pages.length && !dialog.open) draw();
+  if (S.tab === "settings" && !S.pages.length && !dialog.open && !tune.open) draw();
 }
 async function cloudConnect() {
   cloud.waiting = true; cloud.error = ""; cloudChanged();
@@ -380,12 +380,24 @@ class AndroidEngine {
   async poll() {
     const s = await invoke("native", { command: "state", args: {} }).catch(() => null);
     if (!s || !s.count) return;
+    // Музыку включили из машины или с кнопки: показываем ту очередь, что играет.
+    if (s.foreign && !document.hidden) return this.adopt();
     play = { playing: s.playing, waiting: s.waiting, pos: s.pos / 1000, dur: s.dur > 0 ? s.dur / 1000 : current()?.duration || 0, real: s.dur > 0 ? s.id : null };
     // Номер верен, только если очередь в плеере уже совпадает с нашей.
     if (s.index !== S.index && S.queue[s.index]?.id === s.id) { S.index = s.index; changed(); }
     if (s.errors > this.lastError) failed();
     this.lastError = s.errors;
     drawBar();
+  }
+  async adopt() {
+    const q = await invoke("native", { command: "adopt", args: {} }).catch(() => null);
+    if (!q?.items?.length) return;
+    heard.broken = true;
+    S.queue = q.items; S.index = q.index;
+    const preset = WAVES.find(([k]) => k === q.wave);
+    Object.assign(S.wave, preset ? { on: true, ...PLAIN_WAVE, ...preset[4] } : { on: false });
+    changed();
+    draw();
   }
   load(autoplay) { changed(); this.call("load", { items: this.items(), index: S.index, play: autoplay }); this.repeat(); }
   sync() { this.call("sync", { items: this.items(), index: S.index }); }
@@ -465,7 +477,7 @@ async function radioFor(id, kind = "") {
 let waveSession = Wave.session();
 const waveBatch = (queue) =>
   Wave.build({ favs: S.favs, lists: S.lists, stats: S.stats, banned: S.banned, start: S.wave.start, mode: S.wave.mode,
-    mood: S.wave.mood, lang: S.wave.lang, around: S.wave.around, session: waveSession, queue }, radioFor);
+    mood: S.wave.mood, activity: S.wave.activity, lang: S.wave.lang, around: S.wave.around, session: waveSession, queue }, radioFor);
 
 let extending = false, noMoreAfter = null;
 /** Продолжает очередь. `scrolled` — до конца списка долистали, ждать конца музыки не нужно. */
@@ -502,7 +514,8 @@ async function extend(scrolled) {
 }
 /** Подгружает очередь, когда до конца списка остаётся меньше экрана. */
 function nearListEnd(e) {
-  const l = e.currentTarget;
+  const l = e.currentTarget, page = S.pages.at(-1);
+  if (l.id === "view" && page?.data?.next && l.scrollHeight - l.scrollTop - l.clientHeight < l.clientHeight * 1.5) return loadMore(page);
   if (l.id === "view" && (S.tab !== "queue" || S.pages.length)) return;
   if (l.scrollHeight - l.scrollTop - l.clientHeight < l.clientHeight) extend(true);
 }
@@ -511,7 +524,7 @@ let waveSeeds = [], waveBusy = false, waveNo = 0;
 /** `around` — волна по треку или исполнителю: { name, tracks }; null — обычная. */
 async function startWave(around) {
   if (around !== undefined) {
-    Object.assign(S.wave, { on: false, around, mood: "", mode: "mix" });
+    Object.assign(S.wave, { on: false, ...PLAIN_WAVE, around });
     cards.pos = wheel.pos = null;
     go("wave");
   }
@@ -663,6 +676,34 @@ async function openPage(id, title) {
   } catch (e) { p.error = String(e); }
   if (S.pages.at(-1) === p) { draw(); appear($("#view")); }
 }
+/** Догружает длинный плейлист: YouTube отдаёт по 100 песен. */
+async function loadMore(p) {
+  const d = p.data;
+  if (!d?.next || p.loading) return false;
+  p.loading = true;
+  try {
+    const part = await invoke("browse_more", { token: d.next }), have = new Set(d.tracks.map((t) => t.id)), at = d.tracks.length;
+    const fresh = part.tracks.filter((t) => !have.has(t.id));
+    d.tracks.push(...fresh);
+    d.next = part.tracks.length ? part.next : null;
+    if (S.pages.at(-1) === p && $("#page-rows")) {
+      $("#page-rows").append(...fresh.map((t, i) => trackRow(t, at + i, d.tracks, {})));
+      if (!d.next) $("#page-more")?.remove();
+      mark();
+    }
+  } catch (e) { toast(String(e)); p.loading = false; return false; }
+  p.loading = false;
+  return true;
+}
+/** Копирует плейлист или альбом в «Мои плейлисты» целиком. */
+async function keepPage(p) {
+  if (p.data.next) toast("Загружаю плейлист целиком…");
+  while (p.data.next && p.data.tracks.length < 1000) if (!(await loadMore(p))) break;
+  const name = p.data.title || p.title, tracks = [...p.data.tracks];
+  S.lists.push({ id: String(Date.now()), name, tracks });
+  save();
+  toast(`«${name}» сохранён в «Плейлисты», треков: ${tracks.length}`);
+}
 async function openArtist(t) {
   const list = t.artists || [];
   if (list.length === 1) return openPage(list[0].id, list[0].name);
@@ -683,7 +724,9 @@ function pageView(p) {
     el("img", { src: d.thumb || "", alt: "" }), el("h1", { textContent: d.title || p.title }), el("p", { textContent: d.subtitle }),
     d.artists.length ? el("div", { className: "row" }, ...d.artists.map((a) => el("button", { className: "chip", textContent: a.name, onclick: () => openPage(a.id, a.name) }))) : null),
     el("div", { className: "row" }, ...listButtons(d.tracks),
-      d.round && d.tracks.length ? button("Волна", () => startWave({ name: d.title, tracks: d.tracks.slice(0, 6) })) : null), ...rows(d.tracks, {})];
+      d.round && d.tracks.length ? button("Волна", () => startWave({ name: d.title, tracks: d.tracks.slice(0, 6) })) : null,
+      !d.round && d.tracks.length ? button("Сохранить к себе", () => keepPage(p)) : null),
+    el("div", { id: "page-rows" }, ...rows(d.tracks, {})), d.next ? el("p", { id: "page-more", textContent: "Загружаю дальше…" }) : null].filter(Boolean);
   if (d.all) out.push(button("Все треки", () => openPage(d.all, d.title)));
   for (const s of d.sections) out.push(el("h2", { textContent: s.title }), el("div", { className: "tiles" }, ...s.cards.map(tile)));
   return out;
@@ -709,7 +752,8 @@ const MORE = {
 };
 /** Шаг назад: страница исполнителя → раздел → «Прочее» → «Волна». С «Волны» возвращает false, и на Android приложение сворачивается. */
 function goBack() {
-  if (dialog.open) dialog.close();
+  if (tune.open) tune.close();
+  else if (dialog.open) dialog.close();
   else if ($("#bar").classList.contains("full")) closePlayer();
   else if (S.pages.length) { S.pages.pop(); draw(); }
   else if (S.list) { S.list = null; draw(); }
@@ -718,24 +762,74 @@ function goBack() {
   else return false;
   return true;
 }
-const LANGS = [["", "Любой"], ["ru", "Русский"], ["other", "Зарубежный"]];
+/** Окно «Настроить волну»: [значение, подпись, рисунок или цвет]. Одно и то же нажатие выбирает и снимает выбор. */
+const TUNE = {
+  activity: ["Под занятие", [["wake", "Просыпаюсь"], ["road", "В дороге"], ["focus", "Работаю"], ["workout", "Тренируюсь"], ["party", "Отдыхаю с друзьями"], ["sleep", "Засыпаю"]]],
+  mode: ["По характеру", [["known", "Любимое", "heart", "red"], ["new", "Незнакомое", "new", "gold"], ["popular", "Популярное", "popular", "teal"]]],
+  mood: ["Под настроение", [["energy", "Бодрое", "#ffb03a", "#f2541a"], ["happy", "Весёлое", "#f3f04a", "#5fc92c"], ["calm", "Спокойное", "#3fe6c0", "#1c9fd0"], ["sad", "Грустное", "#3f8cff", "#5a1fe0"], ["romance", "Романтика", "#ff9fc0", "#d0226e"]]],
+  lang: ["По языку", [["ru", "Русский"], ["other", "Иностранный"], ["none", "Без слов"]]],
+};
 /** Настройки волны одним нажатием: [ключ, подпись, иконка, цвет, что меняется]. */
 const WAVES = [
   ["mix", "Моя волна", "wave", "lilac", {}],
   ["energy", "Бодрое", "energy", "gold", { mood: "energy" }],
   ["calm", "Спокойное", "calm", "teal", { mood: "calm" }],
   ["known", "Переслушать любимое", "heart", "red", { mode: "known" }],
+  ["happy", "Весёлое", "happy", "gold", { mood: "happy" }],
   ["sad", "Грустное", "sad", "blue", { mood: "sad" }],
-  ["party", "Вечеринка", "party", "pink", { mood: "party" }],
+  ["party", "Вечеринка", "party", "pink", { activity: "party" }],
   ["new", "Незнакомое", "new", "lilac", { mode: "new" }],
-  ["workout", "Тренировка", "workout", "gold", { mood: "workout" }],
+  ["road", "В дороге", "road", "blue", { activity: "road" }],
+  ["workout", "Тренировка", "workout", "gold", { activity: "workout" }],
   ["romance", "Романтика", "romance", "pink", { mood: "romance" }],
-  ["focus", "Для работы", "focus", "teal", { mood: "focus" }],
-  ["sleep", "Для сна", "sleep", "night", { mood: "sleep" }],
+  ["popular", "Популярное", "popular", "red", { mode: "popular" }],
+  ["focus", "Для работы", "focus", "teal", { activity: "focus" }],
+  ["sleep", "Для сна", "sleep", "night", { activity: "sleep" }],
 ];
+const PLAIN_WAVE = { mode: "mix", mood: "", activity: "", around: null };
 function setWave(patch) {
-  Object.assign(S.wave, { on: false, mode: "mix", mood: "", around: null, ...patch });
+  Object.assign(S.wave, { on: false, ...PLAIN_WAVE, ...patch });
   save(); startWave();
+}
+/** Выбранные настройки словами: «Работаю · Спокойное · Русский». */
+const tuneNote = (w = S.wave) => Object.entries(TUNE).map(([k, [, list]]) => list.find(([v]) => v === w[k])?.[1]).filter(Boolean).join(" · ");
+
+const tune = $("#tune");
+tune.onclick = (e) => { if (e.target === tune) tune.close(); };
+function openTune() {
+  const start = JSON.stringify(S.wave), pick = { mode: S.wave.mode, mood: S.wave.mood, activity: S.wave.activity, lang: S.wave.lang };
+  let play = false;
+  const box = el("div", { className: "tune" });
+  const show = () => {
+    const button = (field, v, name, look, tone) => {
+      const b = el("button", { className: pick[field] === v ? "on" : "", onclick: () => { pick[field] = pick[field] === v ? (field === "mode" ? "mix" : "") : v; show(); } });
+      b.setAttribute("aria-pressed", pick[field] === v);
+      if (field === "mode") { const p = icon("x"); p.firstChild.setAttribute("href", "#w-" + look); p.style.fill = `url(#g-${tone})`; p.style.setProperty("--glow", GLOWS[tone]); b.append(p); }
+      if (field === "mood") b.append(el("span", { style: `background:linear-gradient(170deg, ${look}, ${tone}); --glow:${tone}` }));
+      b.append(name);
+      return b;
+    };
+    const top = box.scrollTop;
+    box.replaceChildren(
+      el("header", {}, el("h1", { textContent: "Настроить волну" }),
+        el("button", { title: "Сбросить", onclick: () => { Object.assign(pick, { mode: "mix", mood: "", activity: "", lang: "" }); show(); } }, icon("reset")),
+        el("button", { title: "Закрыть", onclick: () => tune.close() }, icon("close"))),
+      ...Object.entries(TUNE).flatMap(([field, [title, list]]) => [el("h3", { textContent: title }), el("div", { className: "opts " + field }, ...list.map((o) => button(field, ...o)))]),
+      el("button", { className: "btn main", textContent: "Слушать", onclick: () => { play = true; tune.close(); } }));
+    box.scrollTop = top;
+  };
+  show();
+  tune.replaceChildren(box);
+  tune.onclose = () => {
+    Object.assign(S.wave, pick);
+    const changed = JSON.stringify(S.wave) !== start;
+    if (changed) { S.wave.around = null; save(); }
+    if (play) return setWave({ mode: pick.mode, mood: pick.mood, activity: pick.activity });
+    // Закрыли без «Слушать»: играющая песня остаётся, меняется только то, что будет после неё.
+    if (changed && S.wave.on) { waveSession = Wave.session(); rebuildWave(); toast(tuneNote() ? "Дальше: " + tuneNote() : "Настройки волны сброшены"); }
+    draw();
+  };
+  tune.showModal();
 }
 /** Любимые исполнители с парой песен, от которых пойдёт волна. */
 function topArtists(count) {
@@ -755,6 +849,7 @@ const narrow = matchMedia("(max-width: 900px)");
 const waveName = () => S.wave.around?.name || WAVES.find(([k]) => k === waveKey())?.[1] || "Моя волна";
 narrow.addEventListener("change", () => { cards.pos = wheel.pos = null; if (S.tab === "wave") draw(); });
 const waveNote = () => (waveBusy ? "Подбираю музыку…"
+  : waveKey() === "tune" || (S.wave.lang && !S.wave.around) ? tuneNote()
   : S.wave.on && current() && waveSeeds.length ? "На основе: " + [...new Set(waveSeeds.map((t) => t.artist))].join(", ")
   : hasTaste() ? "Бесконечная музыка по вашему вкусу" : "Выберите, с чего начать, дальше волна подстроится сама");
 /** Обновляет открытый экран волны на месте, чтобы не обрывать прокрутку. */
@@ -771,27 +866,29 @@ function refreshWave() {
   $("#wave-play use").setAttribute("href", on && play.playing ? "#i-pause" : "#i-play");
   return true;
 }
-const waveKey = () => (S.wave.around ? "a:" + S.wave.around.name : S.wave.mood || S.wave.mode);
+const waveKey = () => {
+  if (S.wave.around) return "a:" + S.wave.around.name;
+  const same = WAVES.find(([, , , , patch]) => ["mode", "mood", "activity"].every((k) => S.wave[k] === (patch[k] ?? PLAIN_WAVE[k])));
+  return same ? same[0] : "tune";
+};
 
 /** Цвета карточек на телефоне: верх и низ. */
 const PAIRS = { mix: ["#c4a2ff", "#6433e8"], energy: ["#ffd45e", "#f2641a"], calm: ["#6fe9d6", "#0b7f94"], known: ["#ff8f94", "#cf1650"], sad: ["#83b8ff", "#2743cf"],
-  party: ["#ff7be3", "#7420d8"], new: ["#8fdcff", "#5a37ee"], workout: ["#ff9d62", "#d32a22"], romance: ["#ffa9c4", "#b41b72"], focus: ["#93e88f", "#0c7f63"], sleep: ["#8577ff", "#1b1360"] };
+  party: ["#ff7be3", "#7420d8"], new: ["#8fdcff", "#5a37ee"], workout: ["#ff9d62", "#d32a22"], romance: ["#ffa9c4", "#b41b72"], happy: ["#ffe866", "#6fbf24"], popular: ["#ffb35c", "#d4204a"], road: ["#7fc8ff", "#1f5fd8"], focus: ["#93e88f", "#0c7f63"], sleep: ["#8577ff", "#1b1360"] };
 const GLOWS = { lilac: "#a87dff", pink: "#f0469f", blue: "#4b7dff", teal: "#20bfa9", gold: "#ff9d3c", red: "#ff4f64", night: "#5a3fd6" };
 let waveArtists = [];
 /** Всё, что можно выбрать для волны. */
 function waveItems() {
   const list = WAVES.map(([key, text, shape, color, patch]) => ({ key, text, shape, color, run: () => setWave(patch) }));
-  waveArtists.forEach((a, i) => list.splice(3 + i * 4, 0, { key: "a:" + a.name, text: a.name, note: "Исполнитель", img: a.tracks[0].thumb, run: () => setWave({ around: a }) }));
+  waveArtists.forEach((a, i) => list.splice(3 + i * 5, 0, { key: "a:" + a.name, text: a.name, note: "Исполнитель", img: a.tracks[0].thumb, run: () => setWave({ around: a }) }));
   const own = S.wave.around;
   if (own && !list.some((x) => x.key === waveKey())) list.splice(1, 0, { key: waveKey(), text: own.name, note: "Ваш выбор", img: own.tracks[0].thumb, run: () => setWave({ around: own }) });
   list.push({ key: "shake", plain: true, text: "Встряхнуть волну", shape: "shake", color: "lilac", run: () => {
     radios.clear();
-    const { mode, mood, around } = S.wave;
-    setWave({ mode, mood, around });
+    const { mode, mood, activity, around } = S.wave;
+    setWave({ mode, mood, activity, around });
   } });
-  const lang = LANGS.find(([v]) => v === S.wave.lang)[1];
-  list.push({ key: "lang", plain: true, text: S.wave.lang ? lang : "Выбрать язык", note: S.wave.lang ? "Язык" : "", shape: "globe", color: "blue", run: () =>
-    choose("Язык песен", LANGS.map(([v, name]) => [(v === S.wave.lang ? "✓ " : "") + name, () => { S.wave.lang = v; save(); rebuildWave(); draw(); }])) });
+  list.splice(1, 0, { key: "tune", plain: true, text: "Настроить волну", shape: "tune", color: "lilac", run: openTune });
   return list;
 }
 function waveButton(x, onclick) {
@@ -1113,19 +1210,19 @@ const views = {
     return out;
   },
   search() {
-    const input = el("input", { className: "field", type: "search", placeholder: "Трек, исполнитель, альбом", value: S.query, enterKeyHint: "search" });
+    const input = el("input", { className: "field", type: "search", placeholder: S.find === "playlists" ? "Название или ссылка на плейлист" : "Трек, исполнитель, альбом", value: S.query, enterKeyHint: "search" });
     const chip = (name, kind) => el("button", {
       type: "button", className: "chip" + (S.find === kind ? " on" : ""), textContent: name,
       onclick: () => { S.find = kind; S.query = input.value; S.query.trim() ? find() : draw(); },
     });
-    const found = S.find === "artists" ? S.artists.map((c) => el("div", { className: "track" },
-      el("button", { className: "now round", onclick: () => openPage(c.id, c.title) }, el("img", { src: c.thumb || "", alt: "", loading: "lazy" }),
+    const found = ["artists", "playlists"].includes(S.find) ? (S.find === "artists" ? S.artists : S.playlists).map((c) => el("div", { className: "track" },
+      el("button", { className: "now" + (c.round ? " round" : ""), onclick: () => openPage(c.id, c.title) }, el("img", { src: c.thumb || "", alt: "", loading: "lazy" }),
         el("span", { className: "meta" }, el("b", { textContent: c.title }), el("i", { textContent: c.subtitle })), icon("forward"))))
       : rows(S.results, { single: true });
     return [
       el("form", { className: "row", onsubmit: (e) => { e.preventDefault(); S.query = input.value; input.blur(); find(); } },
         input, el("button", { className: "btn main", textContent: "Найти" })),
-      el("div", { className: "row" }, chip("Песни", "songs"), chip("Видео", "videos"), chip("Исполнители", "artists")),
+      el("div", { className: "row kinds" }, chip("Песни", "songs"), chip("Видео", "videos"), chip("Исполнители", "artists"), chip("Плейлисты", "playlists")),
       ...(S.busy ? [el("p", { textContent: "Ищу…" })]
         : found.length ? found
         : [el("p", { textContent: S.searched ? "Ничего не нашлось. Попробуйте другой запрос или вкладку «Видео»." : "Введите название, чтобы найти музыку." })]),
@@ -1239,14 +1336,17 @@ let searchNo = 0;
 async function find() {
   const no = ++searchNo, query = S.query.trim();
   if (!query) return;
+  // Ссылку на плейлист YouTube открываем сразу.
+  const link = query.match(/(?:youtube\.com|youtu\.be)\S*[?&]list=([\w-]+)/);
+  if (link) return openPage("VL" + link[1], "Плейлист");
   S.busy = true; draw();
   const kind = S.find;
   let found = [];
   try {
-    found = kind === "artists" ? await invoke("search_artists", { query }) : await invoke("search", { query, videos: kind === "videos" });
+    found = kind === "artists" ? await invoke("search_artists", { query }) : kind === "playlists" ? await invoke("search_playlists", { query }) : await invoke("search", { query, videos: kind === "videos" });
   } catch (e) { toast(String(e)); }
   if (no !== searchNo) return;
-  Object.assign(S, { busy: false, searched: true, [kind === "artists" ? "artists" : "results"]: found });
+  Object.assign(S, { busy: false, searched: true, [["artists", "playlists"].includes(kind) ? kind : "results"]: found });
   if (S.tab === "search" && !S.pages.length) { draw(); appear($("#view")); }
 }
 
@@ -1527,7 +1627,7 @@ $("#next-list").addEventListener("scroll", nearListEnd, { passive: true });
 $("#view").addEventListener("scroll", nearListEnd, { passive: true });
 for (const b of document.querySelectorAll("#nav button")) b.onclick = () => go(b.dataset.tab);
 document.addEventListener("keydown", (e) => {
-  if (e.target.matches("input, button") || dialog.open || !current()) return;
+  if (e.target.matches("input, button") || dialog.open || tune.open || !current()) return;
   const f = { Space: () => engine.toggle(), ArrowRight: () => engine.seek(play.pos + 5), ArrowLeft: () => engine.seek(Math.max(0, play.pos - 5)) }[e.code];
   if (f) { e.preventDefault(); f(); }
 });
@@ -1545,6 +1645,8 @@ function warmUp() {
   const saved = r.library || {};
   // Прежние версии не знали новых настроек: недостающее берём из значений по умолчанию.
   for (const k of ["wave", "eq", "banned"]) if (saved[k]) saved[k] = { ...S[k], ...saved[k] };
+  // До 1.5 занятия хранились вместе с настроениями.
+  if (saved.wave && ["party", "workout", "focus", "sleep"].includes(saved.wave.mood)) Object.assign(saved.wave, { activity: saved.wave.mood, mood: "" });
   for (const k of Object.keys(saved)) if (saved[k] === null && k !== "sync") delete saved[k];
   Object.assign(S, saved);
   $("#volume").value = S.volume; fill($("#volume"));
@@ -1553,10 +1655,12 @@ function warmUp() {
   engine.setSound();
   if (r.android && current()) {
     const s = await invoke("native", { command: "state", args: {} }).catch(() => null);
-    if (!s?.count) engine.load(false);
+    if (s?.foreign) await engine.adopt(); else if (!s?.count) engine.load(false);
   }
   heard.t = current() || null;
   S.sync ||= Sync.empty();
+  // Прослушанное в машине, пока экран плеера был закрыт.
+  for (const h of r.heard || []) if (h.track?.id) Wave.learn(S.stats, h.track, h.kind, h.at || Date.now());
   Sync.stamp(S.sync, S); statsChanged();
   cloud.on = r.drive;
   if (!S.loggedIn) S.tab = "settings";

@@ -8,6 +8,7 @@ mod reupload;
 mod server;
 mod solver;
 mod uncensored;
+pub mod wave;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-pub use browse::{Artist, Card, Page};
+pub use browse::{Artist, Card, More, Page};
 pub use lyrics::Lyrics;
 pub use reupload::Version;
 pub use server::StreamServer;

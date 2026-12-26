@@ -55,6 +55,9 @@ impl YtClient {
             "romance" => "RDATmdv",
             "party" => "RDATmev",
             "sleep" => "RDATmfv",
+            "happy" => "RDATmbv",
+            "instrumental" => "RDATnXv",
+            "popular" => "RDATpYv",
             "rare" => "RDATpXv",
             _ => bail!("неизвестный вид радио"),
         };

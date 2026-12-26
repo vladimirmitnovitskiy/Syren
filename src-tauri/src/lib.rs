@@ -2,6 +2,9 @@
 mod android;
 #[cfg(not(target_os = "android"))]
 mod desktop;
+#[cfg(any(target_os = "android", test))]
+mod auto;
+mod core;
 mod store;
 
 #[cfg(target_os = "android")]
@@ -10,12 +13,11 @@ use android as platform;
 use desktop as platform;
 
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
-use store::Store;
+use std::sync::Mutex;
+use crate::core::Core;
 use tauri::{AppHandle, Emitter, Manager, State};
 use updates::{Update, Updater};
-use std::collections::HashMap;
-use ytcore::{Card, Lyrics, Page, StreamServer, Track, Version, YtClient};
+use ytcore::{Card, Lyrics, More, Page, Track, Version};
 
 use ytsync::{Client, Drive, Pull};
 
@@ -26,14 +28,19 @@ pub(crate) fn text(e: impl std::fmt::Display) -> String {
 }
 
 struct App {
-    yt: Arc<YtClient>,
-    server: StreamServer,
-    store: Store,
+    core: &'static Core,
     /// `None`, если плеер собран без регистрации в Google.
     drive: Option<Drive>,
     updater: Updater,
     /// Последняя найденная новая версия.
     update: Mutex<Option<Update>>,
+}
+
+impl std::ops::Deref for App {
+    type Target = Core;
+    fn deref(&self) -> &Core {
+        self.core
+    }
 }
 
 #[tauri::command]
@@ -44,6 +51,7 @@ fn init(app: State<'_, App>) -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "android": cfg!(target_os = "android"),
         "library": app.store.library(),
+        "heard": app.store.take_heard(),
         "drive": app.drive.as_ref().map(Drive::connected),
     })
 }
@@ -95,6 +103,17 @@ async fn browse(app: State<'_, App>, id: String) -> Res<Page> {
 #[tauri::command]
 async fn search_artists(app: State<'_, App>, query: String) -> Res<Vec<Card>> {
     app.yt.search_artists(&query).await.map_err(text)
+}
+
+/// Следующая часть длинного плейлиста.
+#[tauri::command]
+async fn browse_more(app: State<'_, App>, token: String) -> Res<More> {
+    app.yt.browse_more(&token).await.map_err(text)
+}
+
+#[tauri::command]
+async fn search_playlists(app: State<'_, App>, query: String) -> Res<Vec<Card>> {
+    app.yt.search_playlists(&query).await.map_err(text)
 }
 
 /// Скачивает трек; возвращает папку, в которую он сохранён.
@@ -231,37 +250,44 @@ pub fn run() {
         .plugin(platform::plugin())
         .setup(|app| {
             let data = app.path().app_data_dir()?;
-            let store = Store::open(data.clone())?;
             // На ПК — обычная папка «Музыка», на Android — память приложения.
             let music = match app.path().audio_dir() {
                 Ok(d) if cfg!(not(target_os = "android")) => d.join("Syren"),
                 _ => data.join("downloads"),
             };
-            let yt = YtClient::new(app.path().app_cache_dir()?, music, data.join("downloads.json"))?;
-            let library = store.library();
-            yt.set_uncensored(library["uncensored"].as_bool().unwrap_or(true));
-            let chosen: HashMap<String, String> =
-                serde_json::from_value(library["versions"].clone()).unwrap_or_default();
-            let server = tauri::async_runtime::block_on(async {
-                for (id, version) in chosen {
-                    yt.choose_version(&id, Some(version)).await;
-                }
-                yt.set_cookies(store.cookies()).await;
-                StreamServer::start(yt.clone()).await
-            })?;
+            let core = core::start(data.clone(), app.path().app_cache_dir()?, music)?;
             let drive = match (option_env!("GOOGLE_CLIENT_ID"), option_env!("GOOGLE_CLIENT_SECRET")) {
                 (Some(id), Some(secret)) => Some(Drive::new(Client { id, secret }, data.join("google.txt"))?),
                 _ => None,
             };
-            app.manage(App { yt, server, store, drive, updater: Updater::new()?, update: Default::default() });
+            app.manage(App { core, drive, updater: Updater::new()?, update: Default::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, browse, loudness, lyrics,
-            search_artists, download, downloads, remove_download, export, drive_connect, drive_cancel,
+            search_artists, browse_more, search_playlists, download, downloads, remove_download, export, drive_connect, drive_cancel,
             drive_disconnect, drive_pull, drive_push, drive_connected, check_update,
             install_update, save_library, login, logout, native
         ])
-        .run(tauri::generate_context!())
-        .expect("не удалось запустить приложение");
+        .build(tauri::generate_context!())
+        .expect("не удалось запустить приложение")
+        .run(|_app, _event| {
+            // Android закрывает окно и сам, например при нехватке памяти. Музыка при этом должна играть дальше,
+            // а когда плеер откроют снова, новому экрану нужно новое окно.
+            #[cfg(target_os = "android")]
+            match _event {
+                tauri::RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+                tauri::RunEvent::ActivityRequested { activity_id, .. } => {
+                    if let Some(w) = _app.get_webview_window("main") {
+                        let _ = w.destroy();
+                    }
+                    let config = _app.config().app.windows[0].clone();
+                    let window = tauri::WebviewWindowBuilder::from_config(_app, &config).and_then(|b| b.activity_id(activity_id).build());
+                    if let Err(e) = window {
+                        eprintln!("окно не открылось: {e}");
+                    }
+                }
+                _ => {}
+            }
+        });
 }

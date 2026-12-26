@@ -55,6 +55,16 @@ async function main() {
   r = await Wave.build(p, async () => junk, opt);
   check("переделки и самоделки отсеяны", r.tracks.filter((t) => t.id[0] === "j").map((t) => t.id).join() === "j4");
 
+  // Занятие, настроение и музыка без слов вместе
+  const heard = async (x) => { const kinds = []; const out = await Wave.build({ ...p, favs: [T("f", "А"), T("g", "Б"), T("h", "В")], ...x }, async (id, kind) => { kinds.push(kind); return kind === "calm" ? catalog.slice(0, 5) : catalog; }, opt); return { kinds, out }; };
+  let h = await heard({ activity: "focus", mood: "calm" });
+  check("занятие и настроение сочетаются", h.kinds.includes("focus") && h.kinds.includes("calm") && h.out.tracks.length === 10);
+  h = await heard({ lang: "none", mood: "calm" });
+  check("без слов: только инструментальное, настроение подсказывает", h.kinds.filter((k) => k === "instrumental").length === 3 && h.kinds.includes("calm")
+    && h.out.tracks.slice(0, 4).filter((t) => +t.id.slice(1) < 5).length >= 2);
+  h = await heard({ mode: "popular" });
+  check("популярное", h.kinds.every((k) => k === "popular"));
+
   // Волна по исполнителю
   r = await Wave.build({ ...base(), around: { name: "x", tracks: [T("s1", "Икс")] } }, radio, opt);
   check("волна по исполнителю без истории", r.seeds[0].id === "s1" && r.tracks.length === 10);

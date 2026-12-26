@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const ARTISTS: &str = "EgWKAQIgAWoKEAkQChAFEAMQBA==";
+const PLAYLISTS: &str = "EgWKAQIoAWoKEAkQChAFEAMQBA==";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Artist {
@@ -42,6 +43,15 @@ pub struct Page {
     /// Страница со всеми треками исполнителя.
     pub all: Option<String>,
     pub sections: Vec<Section>,
+    /// Метка для следующей части длинного плейлиста.
+    pub next: Option<String>,
+}
+
+/// Продолжение длинного плейлиста.
+#[derive(Debug, Serialize)]
+pub struct More {
+    pub tracks: Vec<Track>,
+    pub next: Option<String>,
 }
 
 fn text(v: &Value) -> String {
@@ -80,6 +90,19 @@ fn card(v: &Value) -> Option<Card> {
         thumb: thumb(&v["thumbnailRenderer"]),
         round: id.starts_with("UC"),
     })
+}
+
+fn playlist_card(v: &Value) -> Option<Card> {
+    let col = |i: usize| &v["flexColumns"][i]["musicResponsiveListItemFlexColumnRenderer"]["text"];
+    let id = browse_id(v).filter(|i| i.starts_with("VL") && valid(i))?;
+    Some(Card { id: id.to_owned(), title: text(col(0)), subtitle: text(col(1)), thumb: thumb(&v["thumbnail"]), round: false })
+}
+
+/// Метка следующей части. Ищем только внутри `scope`: у рекомендаций внизу страницы есть свои.
+fn next_part(scope: &Value) -> Option<String> {
+    let mut found = vec![];
+    collect(scope, "continuationItemRenderer", &mut found);
+    found.first()?["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned)
 }
 
 fn artist_card(v: &Value) -> Option<Card> {
@@ -143,12 +166,16 @@ fn page(id: &str, resp: &Value) -> Result<Page> {
         })
         .collect();
 
+    let mut lists = vec![];
+    collect(resp, "musicPlaylistShelfRenderer", &mut lists);
+    let next = lists.first().and_then(|l| next_part(l));
+
     let subtitle = [&head["subtitle"], &head["monthlyListenerCount"]]
         .into_iter()
         .map(text)
         .find(|s| !s.is_empty())
         .unwrap_or_default();
-    Ok(Page { title: text(&head["title"]), subtitle, thumb: cover, round, artists, tracks, all, sections })
+    Ok(Page { title: text(&head["title"]), subtitle, thumb: cover, round, artists, tracks, all, sections, next })
 }
 
 impl YtClient {
@@ -160,6 +187,23 @@ impl YtClient {
         let page = page(id, &self.music("browse", json!({ "browseId": id })).await?)?;
         self.remember(&page.tracks);
         Ok(page)
+    }
+
+    /// Следующая часть длинного плейлиста.
+    pub async fn browse_more(&self, token: &str) -> Result<More> {
+        let resp = self.music("browse", json!({ "continuation": token })).await?;
+        let mut items = vec![];
+        collect(&resp, "musicResponsiveListItemRenderer", &mut items);
+        let tracks: Vec<Track> = items.into_iter().filter_map(search_item).collect();
+        self.remember(&tracks);
+        Ok(More { tracks, next: next_part(&resp["onResponseReceivedActions"]) })
+    }
+
+    pub async fn search_playlists(&self, query: &str) -> Result<Vec<Card>> {
+        let resp = self.music("search", json!({ "query": query, "params": PLAYLISTS })).await?;
+        let mut items = vec![];
+        collect(&resp, "musicResponsiveListItemRenderer", &mut items);
+        Ok(items.into_iter().filter_map(playlist_card).collect())
     }
 
     pub async fn search_artists(&self, query: &str) -> Result<Vec<Card>> {

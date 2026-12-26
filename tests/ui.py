@@ -36,7 +36,7 @@ def check(name, got, want):
 
 SETUP = r"""
 // Дальше начинаем с чистого листа.
-S.wave.on=false; S.stats={}; S.sync=Sync.empty(); S.queue=[]; S.index=-1;
+Object.assign(S.wave,{on:false,...PLAIN_WAVE}); S.stats={}; S.sync=Sync.empty(); S.queue=[]; S.index=-1;
 window.errs=[]; window.onerror=(m)=>{errs.push(m)}; window.onunhandledrejection=(e)=>{errs.push(String(e.reason))};
 invoke('set_uncensored',{on:false}); S.updates=false; S.volume=0; engine.setVolume(); base='http://127.0.0.1:4598/tone.m4a?';
 const names=['Ночной город','Сиреневый туман','Последний поезд','Белый шум','Орбита','Полароид','Тихий океан','Неон'];
@@ -51,7 +51,7 @@ _t = {"id": "r1", "title": "Старая песня", "artist": "Артист", 
 os.makedirs(D + "/data/io.syren.music", exist_ok=True)
 with open(D + "/data/io.syren.music/library.json", "w") as f:
     json.dump({"queue": [_t], "index": 0, "repeat": "off", "radio": False, "volume": 0, "favs": [_t], "lists": [{"id": "1", "name": "Старый", "tracks": [_t]}],
-               "wave": {"on": True, "mode": "mix", "start": []}, "stats": {"r1": {"score": 1, "t": _t, "last": 1}}, "banned": {"tracks": [], "artists": []}, "uncensored": False, "versions": {}}, f)
+               "wave": {"on": True, "mode": "mix", "start": [], "mood": "party", "lang": ""}, "stats": {"r1": {"score": 1, "t": _t, "last": 1}}, "banned": {"tracks": [], "artists": []}, "uncensored": False, "versions": {}}, f)
 
 wd = subprocess.Popen(["WebKitWebDriver", "--port=4599"], env=env)
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 4598), functools.partial(Files, directory=D))
@@ -72,6 +72,7 @@ try:
       try { openPlayer(); openPanel('eq'); openPanel('eq'); closePlayer(); } catch (e) { bad.push('плеер: '+e.message); } return bad""")
     check("данные старой версии открываются", broken, [])
     if broken: raise SystemExit(1)
+    check("занятие из старых настроек перенесено", js("return [S.wave.activity, S.wave.mood]"), ["party", ""])
     time.sleep(.8); js(SETUP); time.sleep(1)
     rq("POST", P + "/window/rect", {"width": 390, "height": 800}); time.sleep(1)
 
@@ -109,11 +110,11 @@ try:
     js("S.queue.push(cat[40]); draw(); draw()"); mid = js("return [document.querySelector('#wheel')===keep, !!cards.glide]"); time.sleep(2.4)
     check("догрузка очереди не обрывает движение", mid + [js("return !cards.glide && Number.isInteger(cards.pos)")], [True, True, True])
     # Бросок пальцем: ряд должен ехать без рывков и встать ровно на карточку.
-    js("""window.log=[]; const box=document.querySelector('#wheel'), r=box.getBoundingClientRect(), y=r.top+80, was=S.wave.mood;
+    js("""window.log=[]; const box=document.querySelector('#wheel'), r=box.getBoundingClientRect(), y=r.top+80, was=JSON.stringify(S.wave);
       const ev=(t,x)=>box.dispatchEvent(new PointerEvent(t,{bubbles:true,cancelable:true,pointerId:7,button:t==='pointermove'?-1:0,clientX:x,clientY:y}));
       window.start=cards.pos; let raw=cards.pos, last=null; const old=cards.render; cards.render=function(){ log.push([performance.now(),this.pos]); old.call(this); };
       ev('pointerdown',300); let x=300, n=0; const t=setInterval(()=>{ x-=14; ev('pointermove',x); if(++n>9){ clearInterval(t); ev('pointerup',x); box.children[cards.near()].click(); } },16);
-      setTimeout(()=>{ cards.render=old; window.clicked=S.wave.mood!==was; },3200);""")
+      setTimeout(()=>{ cards.render=old; window.clicked=JSON.stringify(S.wave)!==was; },3200);""")
     time.sleep(3.6)
     fling = js("""const n=cards.count, p=log.map(l=>l[1]); for(let i=1;i<p.length;i++){ while(p[i]-p[i-1]>n/2)p[i]-=n; while(p[i]-p[i-1]<-n/2)p[i]+=n; }
       const step=p.slice(1).map((v,i)=>v-p[i]), dt=log.slice(1).map((l,i)=>l[0]-log[i][0]), v=step.map((s,i)=>s/Math.max(8,dt[i]));
@@ -126,6 +127,24 @@ try:
     js("[...document.querySelectorAll('#wheel button')].find(b=>b.dataset.key==='sad').click()"); time.sleep(1.2); shot("sad")
     check("настроение включается нажатием", js("return [S.wave.on, S.wave.mood, document.querySelector('#wave h1').textContent, document.querySelector('#wheel .on').dataset.key, S.queue.length>5]"), [True, "sad", "Грустное", "sad", True])
     check("выбранное встаёт в середину", js("const b=document.querySelector('#wheel'),m=b.clientWidth/2;return [...b.querySelectorAll('.on')].some(e=>{const r=e.getBoundingClientRect();return Math.abs((r.left+r.right)/2-m)<12})"), True)
+    # Настройка волны
+    js("S.queue.push(...cat.slice(41,44)); for(const t of [...cat]) for(const k of ['calm','focus','instrumental','popular','happy','energy']) radios.set(t.id+k, cat); openTune()"); time.sleep(.7)
+    tap = lambda name: js(f"[...document.querySelectorAll('#tune button')].find(b=>b.textContent==='{name}').click()")
+    tap("Работаю"); tap("Спокойное"); tap("Русский"); time.sleep(.4); shot("tune")
+    check("окно настройки помещается", js("const r=document.querySelector('#tune').getBoundingClientRect(),q=[...document.querySelectorAll('#tune .opts button')];return [r.left>=0,r.right<=innerWidth,r.bottom<=innerHeight+1,q.every(b=>b.scrollWidth<=b.clientWidth+1),document.querySelectorAll('#tune .on').length]"), [True, True, True, True, 3])
+    was = js("return current().id"); js("tune.close()"); time.sleep(.6)
+    check("настройка меняет только следующее", js(f"return [current().id==='{was}', S.wave.activity, S.wave.mood, S.wave.lang, S.wave.on, S.queue.length>S.index+1, document.querySelector('#wave p').textContent]"), [True, "focus", "calm", "ru", True, True, "Работаю · Спокойное · Русский"])
+    js("openTune()"); time.sleep(.4); js("document.querySelector('#tune header button').click()"); tap("Популярное"); tap("Слушать"); time.sleep(1.2)
+    check("«Слушать» включает новую волну", js("return [tune.open, S.wave.mode, S.wave.activity, S.wave.lang, S.wave.on, waveKey(), document.querySelector('#wave h1').textContent]"), [False, "popular", "", "", True, "popular", "Популярное"])
+    # Плейлисты YouTube
+    js("""S.playlists=[{id:'VLPL1',title:'Русский рок',subtitle:'Кто-то • 9 млн просмотров',thumb:cat[3].thumb,round:false}]; S.find='playlists'; go('search')"""); time.sleep(.6); shot("playlists")
+    check("вкладки поиска в одну строку", js("return new Set([...document.querySelectorAll('.kinds .chip')].map(c=>c.offsetTop)).size"), 1)
+    js("""pageCache.set('VLPL1',{title:'Русский рок',subtitle:'Плейлист • 326 треков',thumb:cat[3].thumb,round:false,artists:[],tracks:cat.slice(0,20),all:null,sections:[],next:null}); document.querySelector('#view .track .now').click()"""); time.sleep(.7); shot("playlist")
+    n = js("return S.lists.length"); js("[...document.querySelectorAll('#view .btn')].find(b=>b.textContent==='Сохранить к себе').click()"); time.sleep(.4)
+    check("плейлист сохраняется к себе", js("return [S.lists.length, S.lists.at(-1).name, S.lists.at(-1).tracks.length]"), [n + 1, "Русский рок", 20])
+    js("S.lists.pop(); save(); S.query='https://www.youtube.com/playlist?list=PL1'; S.pages=[]; find()"); time.sleep(.5)
+    check("ссылка открывает плейлист", js("return S.pages.at(-1)?.id"), "VLPL1")
+    js("S.find='songs'; S.query=''; go('wave')"); time.sleep(.5)
     # На широком экране остаётся вертикальная дуга.
     rq("POST", P + "/window/rect", {"width": 1250, "height": 800}); time.sleep(.8)
     js("openPlayer(); openPanel('eq')"); time.sleep(.7); shot("eq-wide")
@@ -184,7 +203,7 @@ try:
     check("кнопка «Назад»", js("return [1,2,3,4].map(()=>[goBack(),S.tab].join())"), ["true,lists", "true,more", "true,wave", "false,wave"])
     time.sleep(.8)
 
-    check("медиатека размечена для синхронизации", js("return [Object.keys(S.sync.favs).length, Object.keys(S.sync.lists).length]"), [6, 1])
+    check("медиатека размечена для синхронизации", js("return [Object.keys(S.sync.favs).length, Object.values(S.sync.lists).filter(l=>!l.del).length]"), [6, 1])
     js("go('settings')"); time.sleep(.6); js("document.querySelector('#view').scrollTop=230"); shot("sync-off")
     js("""const o={favs:[cat[20],...S.favs.slice(1)],lists:[...S.lists,{id:'2',name:'С телефона',tracks:[cat[7]]}],banned:{tracks:[],artists:['артист 9']},versions:{},stats:{}};
       const d=JSON.parse(JSON.stringify(S.sync)); Sync.stamp(d,o,Date.now()+50); d.stats={r9:{t:cat[9],score:3,last:Date.now()}};

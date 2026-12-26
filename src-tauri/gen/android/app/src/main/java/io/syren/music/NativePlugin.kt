@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.webkit.CookieManager
@@ -81,7 +82,8 @@ class UrlArgs { var url: String = "" }
 class RepeatArgs { var mode: String = "off" }
 
 @TauriPlugin
-class NativePlugin(private val activity: Activity) : Plugin(activity) {
+class NativePlugin(private val first: Activity) : Plugin(first) {
+  private val activity: Activity get() = MainActivity.current.get() ?: first
   private var future: ListenableFuture<MediaController>? = null
   private var errors = 0
 
@@ -199,7 +201,9 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun state(invoke: Invoke) = withPlayer(invoke) { p ->
+    lastPoll = SystemClock.elapsedRealtime()
     JSObject().apply {
+      put("foreign", PlaybackService.foreign)
       put("count", p.mediaItemCount)
       put("index", p.currentMediaItemIndex)
       put("id", p.currentMediaItem?.mediaId ?: "")
@@ -284,6 +288,18 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /** Отдаёт очередь, которую включили из машины: дальше её ведёт экран плеера. */
+  @Command
+  fun adopt(invoke: Invoke) = withPlayer(invoke) { p ->
+    JSObject().apply {
+      put("items", org.json.JSONArray((0 until p.mediaItemCount).map { PlaybackService.describe(p.getMediaItemAt(it)) }))
+      put("index", p.currentMediaItemIndex)
+      put("wave", PlaybackService.wave ?: "")
+      PlaybackService.foreign = false
+      PlaybackService.wave = null
+    }
+  }
+
   @Command
   fun login(invoke: Invoke) {
     startActivityForResult(invoke, Intent(activity, LoginActivity::class.java), "loginDone")
@@ -301,5 +317,10 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
     activity.runOnUiThread {
       CookieManager.getInstance().removeAllCookies { invoke.resolve() }
     }
+  }
+
+  companion object {
+    /** Когда экран плеера последний раз спрашивал состояние: пока он жив, прослушанное записывает он сам. */
+    @Volatile var lastPoll = -10_000L
   }
 }

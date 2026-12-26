@@ -27,6 +27,25 @@ impl Store {
         self.write("library.json", v.to_string().as_bytes())
     }
 
+    /// Запоминает, что прослушали без открытого плеера: волна узнает об этом при следующем запуске.
+    #[cfg(any(target_os = "android", test))]
+    pub fn add_heard(&self, track: &Value, kind: &str, at: i64) -> io::Result<()> {
+        let mut all = self.heard();
+        all.push(serde_json::json!({ "track": track, "kind": kind, "at": at }));
+        let skip = all.len().saturating_sub(500);
+        self.write("heard.json", Value::from(all.split_off(skip)).to_string().as_bytes())
+    }
+
+    pub fn take_heard(&self) -> Vec<Value> {
+        let all = self.heard();
+        let _ = fs::remove_file(self.dir.join("heard.json"));
+        all
+    }
+
+    fn heard(&self) -> Vec<Value> {
+        fs::read(self.dir.join("heard.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
     pub fn cookies(&self) -> Option<String> {
         fs::read_to_string(self.dir.join("cookies.txt")).ok()
     }
