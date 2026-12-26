@@ -42,6 +42,49 @@ async function main() {
   check("«Незнакомое» без своих треков", !r.tracks.some((t) => ["r3", "r4"].includes(t.id)));
   r = await Wave.build({ ...p, queue: catalog.slice(0, 20) }, radio, { ...opt, size: 40 });
   check("нет повторов из очереди", !r.tracks.some((t) => +t.id.slice(1) < 20));
+  // Настроение и язык
+  const asked = []; await Wave.build({ ...p, mood: "sad" }, async (id, kind) => { asked.push(kind); return catalog; }, opt);
+  check("настроение уходит в радио", asked.length && asked.every((k) => k === "sad"));
+  const two = [...catalog, ...Array.from({ length: 20 }, (_, i) => T("e" + i, "Band" + (i % 7), "song " + i))];
+  const both = async () => two;
+  r = await Wave.build({ ...p, lang: "other" }, both, opt);
+  check("только зарубежное", r.tracks.length === 10 && r.tracks.every((t) => t.id[0] === "e"));
+  r = await Wave.build({ ...p, lang: "ru" }, both, { ...opt, size: 30 });
+  check("только русское", r.tracks.length > 5 && r.tracks.every((t) => t.id[0] === "r"));
+  const junk = [T("j1", "Кто-то", "Песня (Slowed + Reverb)"), T("j2", "Кто-то ещё", "Хит Remix"), { ...T("j3", "Канал"), ugc: true }, T("j4", "Новый", "Песня")];
+  r = await Wave.build(p, async () => junk, opt);
+  check("переделки и самоделки отсеяны", r.tracks.filter((t) => t.id[0] === "j").map((t) => t.id).join() === "j4");
+
+  // Волна по исполнителю
+  r = await Wave.build({ ...base(), around: { name: "x", tracks: [T("s1", "Икс")] } }, radio, opt);
+  check("волна по исполнителю без истории", r.seeds[0].id === "s1" && r.tracks.length === 10);
+
+  // Время суток: утреннее чаще ведёт волну утром
+  const at = (h) => new Date(2026, 5, 1, h).getTime(), st = {};
+  for (let i = 0; i < 3; i++) { Wave.learn(st, T("m", "Утро"), "finish", at(8) - i * 864e5); Wave.learn(st, T("v", "Вечер"), "finish", at(20) - i * 864e5); }
+  const lead = async (h) => { let k = 0; for (let i = 0; i < 300; i++) k += (await Wave.build({ ...base(), stats: st }, radio, { ...opt, now: at(h) + 864e5 })).seeds[0].id === "m"; return k / 300; };
+  const morning = await lead(8), evening = await lead(20);
+  print(`     утренний трек первым: утром ${morning.toFixed(2)}, вечером ${evening.toFixed(2)}`);
+  check("время суток учитывается", morning > evening + 0.15);
+
+  // Подстройка на ходу
+  const ses = Wave.session(), many = { ...base(), favs: [T("f1", "Один"), T("f2", "Два"), T("f3", "Три"), T("f4", "Четыре"), T("f5", "Пять")], session: ses };
+  await Wave.build(many, radio, opt);
+  ses.from.set("x1", "f1"); ses.from.set("x2", "f1"); ses.from.set("x3", "f1");
+  const turns = ["x1", "x2", "x3"].map((id) => Wave.react(ses, T(id, "А"), "skip"));
+  check("три пропуска подряд меняют направление", turns.join() === "false,false,true" && ses.trust.get("f1") < 0.25);
+  Wave.react(ses, T("hot", "Горячий"), "finish");
+  let hot = 0; for (let i = 0; i < 200; i++) hot += (await Wave.build(many, radio, opt)).seeds.some((t) => t.id === "hot");
+  check("понравившееся сейчас ведёт волну", hot / 200 > 0.6);
+
+  // Разное не замыкается на знакомых исполнителях
+  const fans = { ...base(), favs: Array.from({ length: 4 }, (_, i) => T("k" + i, "Артист" + i)) };
+  const wide = Array.from({ length: 80 }, (_, i) => T("w" + i, i % 2 ? "Артист" + (i % 8) : "Новичок" + i));
+  r = await Wave.build(fans, async () => wide, opt);
+  check("в «Разном» есть новые исполнители", r.tracks.filter((t) => t.artist.startsWith("Новичок")).length >= 4);
+  const old = {}; Wave.learn(old, T("o", "Давний"), "finish", now - 200 * 864e5); Wave.learn(old, T("n", "Недавний"), "finish", now - 864e5);
+  const af = Wave.affinity({ ...base(), stats: old }, now);
+  check("старые вкусы слабеют, но не исчезают", af.get("давний") > 0.2 && af.get("давний") < af.get("недавний") / 2);
   let err; try { await Wave.build(p, async () => { throw "нет сети"; }, opt); } catch (e) { err = e; }
   check("ошибка сети видна", err === "нет сети");
 }

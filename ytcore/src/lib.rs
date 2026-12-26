@@ -41,6 +41,9 @@ pub struct Track {
     /// Исполнители, у которых есть своя страница.
     #[serde(default)]
     pub artists: Vec<Artist>,
+    /// Загружено обычным пользователем, а не исполнителем или лейблом.
+    #[serde(default)]
+    pub ugc: bool,
 }
 
 #[derive(Debug, Clone)]

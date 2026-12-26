@@ -31,7 +31,7 @@ impl StreamServer {
         let key: String = rand::rng().sample_iter(Alphanumeric).take(32).map(char::from).collect();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}/{key}/", listener.local_addr()?);
-        let app = Router::new().route("/{key}/{id}", get(stream)).route("/{key}/{id}/loudness", get(loudness)).with_state(App { yt, key: key.into() });
+        let app = Router::new().route("/{key}/{id}", get(stream)).route("/{key}/{id}/loudness", get(loudness)).layer(axum::middleware::map_response(allow_origin)).with_state(App { yt, key: key.into() });
         tokio::spawn(async move { axum::serve(listener, app).await });
         Ok(Self { base })
     }
@@ -71,6 +71,12 @@ async fn loudness(State(app): State<App>, Path((key, id)): Path<(String, String)
         Ok(db) => fail(StatusCode::OK, db.map(|d| d.to_string()).unwrap_or_default()),
         Err(e) => fail(StatusCode::BAD_GATEWAY, format!("{e:#}")),
     }
+}
+
+/// Эквалайзер на ПК получает звук только с этим разрешением. Чужие сайты адреса не знают: в нём случайный ключ.
+async fn allow_origin(mut r: Response<Body>) -> Response<Body> {
+    r.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
+    r
 }
 
 /// Отдаёт скачанный файл: интернет для него не нужен.

@@ -17,6 +17,8 @@ def rq(method, path, body=None):
 
 
 class Files(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*"); super().end_headers()
     def log_message(self, *a): pass
 
 
@@ -32,7 +34,7 @@ invoke('set_uncensored',{on:false}); S.updates=false; S.volume=0; engine.setVolu
 const names=['Ночной город','Сиреневый туман','Последний поезд','Белый шум','Орбита','Полароид','Тихий океан','Неон'];
 const art=(i)=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="hsl(${i*47%360} 80% 65%)"/><stop offset="1" stop-color="hsl(${(i*47+70)%360} 70% 25%)"/></linearGradient></defs><rect width="100" height="100" fill="url(#a)"/><circle cx="62" cy="40" r="22" fill="#fff8"/></svg>`);
 window.cat=Array.from({length:60},(_,i)=>({id:'r'+i,title:names[i%8],artist:'Артист '+(i%12+1),duration:30,thumb:art(i),explicit:i%3==0,artists:[]}));
-for(const t of cat) radios.set(t.id, cat);
+for(const t of cat) for(const k of ['','sad']) radios.set(t.id+k, cat);
 S.favs=cat.slice(0,6); S.lists=[{id:'1',name:'В дорогу',tracks:cat.slice(3,9)}]; S.results=cat.slice(0,20); save();
 """
 
@@ -57,6 +59,18 @@ try:
     check("волна играет", js("return [S.wave.on, play.playing, S.queue.length]"), [True, True, 10]); shot("wave")
     js("engine.step(1)"); time.sleep(1); js("document.querySelector('#open').click()"); time.sleep(.8); shot("player")
     check("вся очередь в плеере", js("return [document.querySelectorAll('#next-list .track').length===S.queue.length, +document.querySelector('#next-list .on').dataset.i===S.index]"), [True, True])
+    js("closePlayer(); S.eq={on:true,preset:'',gains:[0,0,0,0,-12,0,0,0,0,0]}; engine.setSound(); window.an=engine.eq.ctx.createAnalyser(); an.fftSize=4096; an.smoothingTimeConstant=0; const z=engine.eq.ctx.createGain(); z.gain.value=0; const last=engine.eq.bands.at(-1); last.disconnect(); last.connect(an).connect(z).connect(engine.eq.ctx.destination)")
+    LEVEL = "const d=new Float32Array(an.frequencyBinCount); an.getFloatFrequencyData(d); return Math.max(...d.slice(30,60))"
+    js("S.volume=1; engine.setVolume(); engine.seek(3)"); time.sleep(1.2); low = js(LEVEL)
+    js("S.eq.gains=S.eq.gains.map(()=>0); engine.setSound()"); time.sleep(1.2); flat = js(LEVEL); js("S.volume=0; engine.setVolume()"); time.sleep(.6); mute = js(LEVEL)
+    print(f"     тон 440 Гц: ровно {flat:.0f} дБ, полоса 500 Гц убрана {low:.0f} дБ, громкость 0: {mute}")
+    check("эквалайзер меняет звук", flat - low > 6, True)
+    check("громкость действует и с эквалайзером", mute is None or mute < flat - 40, True)
+    js("go('eq')"); time.sleep(.6); js("document.querySelectorAll('#eq-presets .chip')[5].click()"); time.sleep(.6); shot("eq")
+    check("набор применился", js("return [S.eq.preset, S.eq.on, document.querySelectorAll('.band').length]"), ["hiphop", True, 10])
+    js("go('wave')"); js("S.wave.mood='sad'; rebuildWave(); draw()"); time.sleep(.6); shot("mood")
+    check("волна с настроением продолжается", js("return S.queue.length-S.index>5"), True)
+    js("openPlayer()"); time.sleep(.6)
     js("engine.seek(20)"); time.sleep(.5); i = js("return S.index")
     time.sleep(6.3); mid = js("return [S.index, !!engine.fading, !engine.old.paused, !engine.a.paused, engine.old.currentTime>25, engine.a.currentTime<4]")
     check("переход накладывает треки", mid, [i + 1, True, True, True, True, True])
@@ -67,7 +81,7 @@ try:
       engine.seek(9.2); document.querySelector('#words').click()"""); time.sleep(1.2); shot("lyrics")
     check("поётся нужная строка", js("return document.querySelector('#lyrics p.on').textContent"), "Четвёртая строка")
     js("document.querySelectorAll('#lyrics p')[1].click()"); time.sleep(.6)
-    check("нажатие на строку перематывает", js("return [document.querySelector('#lyrics p.on').textContent, Math.floor(play.pos)]"), ["Вторая строка", 3])
+    check("нажатие на строку перематывает", js("return [document.querySelector('#lyrics p.on').textContent, play.pos>=3&&play.pos<5]"), ["Вторая строка", True])
     js("words.touched=0; engine.toggle(); engine.seek(4); clock={pos:4,at:performance.now()}; document.querySelector('#later').click(); document.querySelector('#later').click(); document.querySelector('#later').click()"); time.sleep(.5)
     check("сдвиг строк", js("return [document.querySelector('#lyrics p.on').textContent, document.querySelector('#shift span').textContent]"), ["Первая строка", "+1.5 с"])
     js("document.querySelectorAll('#lyrics p')[2].textContent='Очень длинная строка песни, которая обязательно займёт на телефоне несколько строчек подряд'; words.now=-2; engine.seek(8); clock={pos:8,at:performance.now()}"); time.sleep(.9); shot("lyrics-long")

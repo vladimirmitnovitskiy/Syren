@@ -6,7 +6,7 @@ const S = {
   tab: "wave", query: "", results: [], artists: [], find: "songs", busy: false, list: null, pages: [], saved: [], loggedIn: false,
   queue: [], index: -1, repeat: "off", radio: true, volume: 1, favs: [], lists: [],
   // Волна: включена ли, режим, с чего начали; что слушали; что скрыли.
-  wave: { on: false, mode: "mix", start: [] }, stats: {}, banned: { tracks: [], artists: [] }, uncensored: true,
+  wave: { on: false, mode: "mix", start: [], mood: "", lang: "", around: null }, stats: {}, banned: { tracks: [], artists: [] }, uncensored: true,
   // Версии, выбранные вручную: трек -> загрузка.
   versions: {},
   // Те же данные со временем изменений: по ним сливаются разные устройства.
@@ -17,6 +17,7 @@ const S = {
   level: true,
   // Ручной сдвиг строк текста: трек -> секунды.
   shifts: {},
+  eq: { on: false, preset: "flat", gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   // Искать ли новые версии и о какой уже сказали.
   updates: true, toldVersion: "",
 };
@@ -51,8 +52,8 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     if (Sync.stamp(S.sync, S) | statsChanged()) syncSoon();
-    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts } = S;
-    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts } })
+    const { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts, eq } = S;
+    invoke("save_library", { library: { queue, index, repeat, radio, volume, favs, lists, wave, stats, banned, uncensored, versions, sync, updates, toldVersion, fade, level, shifts, eq } })
       .catch((e) => toast("Не удалось сохранить: " + e));
   }, 400);
 }
@@ -236,7 +237,7 @@ class WebEngine {
     }
   }
   make() {
-    const a = new Audio(), mine = (f) => () => { if (a === this.a) f(); };
+    const a = Object.assign(new Audio(), { crossOrigin: "anonymous" }), mine = (f) => () => { if (a === this.a) f(); };
     a.ontimeupdate = mine(() => { this.report(); this.nearEnd(); });
     a.ondurationchange = a.onplay = a.onpause = a.onplaying = a.onwaiting = a.onseeked = mine(() => this.report());
     a.onended = mine(() => (S.repeat === "one" ? this.start(true) : this.step(1, true)));
@@ -274,12 +275,17 @@ class WebEngine {
   setVolume() {
     const f = this.fading;
     const loud = (a) => S.volume * gainFor(a.loudness);
-    if (!f) { this.a.volume = loud(this.a); return; }
+    // С эквалайзером WebKit не слушается громкости самого элемента, поэтому регулируем её в цепочке.
+    const set = (a, v) => {
+      if (!a.out) { a.volume = v; return; }
+      a.volume = 1; a.out.gain.value = v;
+    };
+    if (!f) { set(this.a, loud(this.a)); return; }
     // Новый трек мог начаться позже из-за загрузки, поэтому его громкость растёт по его же времени.
     const part = (x) => Math.min(1, Math.max(0, x / f.sec)) * Math.PI / 2;
     const out = this.old.ended ? f.sec : this.old.currentTime - f.from;
-    this.old.volume = loud(this.old) * Math.max(0, Math.cos(part(out)));
-    this.a.volume = loud(this.a) * Math.sin(part(this.a.currentTime));
+    set(this.old, loud(this.old) * Math.max(0, Math.cos(part(out))));
+    set(this.a, loud(this.a) * Math.sin(part(this.a.currentTime)));
     if (out >= f.sec && this.a.currentTime >= f.sec) this.endFade();
   }
   start(autoplay, fade = 0) {
@@ -292,6 +298,7 @@ class WebEngine {
     invoke("loudness", { id: t.id }).then((db) => {
       if (a.getAttribute("src") === base + t.id) { a.loudness = db; this.setVolume(); }
     }).catch(() => {});
+    this.wake();
     if (autoplay) this.a.play().catch(() => {});
     if (navigator.mediaSession && window.MediaMetadata) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -307,6 +314,7 @@ class WebEngine {
   // При выборе трека вручную переход короткий: ждать никто не хочет.
   jump(i, fade = S.fade && !this.a.paused ? 0.8 : 0) { S.index = i; this.start(true, fade); }
   toggle() {
+    this.wake();
     if (!this.a.getAttribute("src") || this.a.error) this.start(true);
     else if (this.a.paused) this.a.play().catch(() => {});
     else { this.endFade(); this.a.pause(); }
@@ -322,7 +330,30 @@ class WebEngine {
     auto ? this.jump(i, fade || 0) : this.jump(Math.max(0, i));
   }
   repeat() {}
-  setSound() { this.setVolume(); }
+  setSound() { this.setVolume(); this.setEq(); }
+  /** Цепочка эквалайзера создаётся при первом включении: без неё звук идёт напрямую. */
+  setEq() {
+    const gains = eqGains();
+    if (!this.eq) {
+      if (!gains.length || !window.AudioContext) return;
+      const ctx = new AudioContext(), pre = ctx.createGain();
+      const bands = BANDS.map((hz) => Object.assign(ctx.createBiquadFilter(), { type: "peaking" }));
+      bands.forEach((b, i) => { b.frequency.value = BANDS[i]; b.Q.value = 1.41; });
+      [pre, ...bands].reduce((a, b) => (a.connect(b), b)).connect(ctx.destination);
+      for (const a of [this.a, this.old]) {
+        a.out = ctx.createGain();
+        ctx.createMediaElementSource(a).connect(a.out).connect(pre);
+      }
+      this.eq = { ctx, pre, bands };
+      this.setVolume();
+    }
+    const { ctx, pre, bands } = this.eq, soon = ctx.currentTime;
+    pre.gain.setTargetAtTime(10 ** (-Math.max(0, ...gains) / 20), soon, 0.03);
+    bands.forEach((b, i) => b.gain.setTargetAtTime(gains[i] || 0, soon, 0.03));
+    this.wake();
+  }
+  /** Браузер усыпляет звук, пока пользователь ничего не нажал. */
+  wake() { if (this.eq?.ctx.state === "suspended") this.eq.ctx.resume().catch(() => {}); }
 }
 
 /** Android: играет системный плеер, он же сам переключает треки в фоне. */
@@ -358,7 +389,7 @@ class AndroidEngine {
     this.jump(Math.max(0, i));
   }
   repeat() { this.call("repeat", { mode: S.repeat }); }
-  setSound() { this.call("sound", { fade: S.fade, level: S.level }); }
+  setSound() { this.call("sound", { fade: S.fade, level: S.level, eq: eqGains() }); }
   setVolume() {}
 }
 
@@ -401,23 +432,30 @@ function settle(moved) {
     const part = heard.sec / (old.duration || 200);
     // Короткое прослушивание — пропуск, только если перешли дальше, а не включили другое.
     const skipped = moved && part < 0.3 && S.queue[S.index - 1] === old;
-    if (part >= 0.6) Wave.learn(S.stats, old, "finish");
-    else if (skipped) Wave.learn(S.stats, old, "skip");
-    else if (heard.sec > 5) Wave.learn(S.stats, old, "none");
+    const kind = part >= 0.6 ? "finish" : skipped ? "skip" : heard.sec > 5 ? "none" : null;
+    if (kind) Wave.learn(S.stats, old, kind);
+    if (kind && moved && S.wave.on && Wave.react(waveSession, old, kind)) setTimeout(() => {
+      if (!S.wave.on) return;
+      toast("Пробую другое направление"); rebuildWave();
+    });
   }
   heard = { t, sec: 0, pos: 0, at: Date.now() };
 }
 
 const radios = new Map();
-async function radioFor(id) {
-  if (!radios.has(id)) {
+async function radioFor(id, kind = "") {
+  const key = id + kind;
+  if (!radios.has(key)) {
     if (radios.size > 100) radios.clear();
-    radios.set(id, await invoke("radio", { id }));
+    radios.set(key, await invoke("radio", { id, kind }));
   }
-  return radios.get(id);
+  return radios.get(key);
 }
+/** Настроение нынешнего прослушивания: что понравилось и что пропустили прямо сейчас. */
+let waveSession = Wave.session();
 const waveBatch = (queue) =>
-  Wave.build({ favs: S.favs, lists: S.lists, stats: S.stats, banned: S.banned, start: S.wave.start, mode: S.wave.mode, queue }, radioFor);
+  Wave.build({ favs: S.favs, lists: S.lists, stats: S.stats, banned: S.banned, start: S.wave.start, mode: S.wave.mode,
+    mood: S.wave.mood, lang: S.wave.lang, around: S.wave.around, session: waveSession, queue }, radioFor);
 
 let extending = false, noMoreAfter = null;
 /** Продолжает очередь. `scrolled` — до конца списка долистали, ждать конца музыки не нужно. */
@@ -460,8 +498,14 @@ function nearListEnd(e) {
 }
 
 let waveSeeds = [], waveBusy = false;
-async function startWave() {
+/** `around` — волна по треку или исполнителю: { name, tracks }; null — обычная. */
+async function startWave(around) {
   if (waveBusy) return;
+  if (around !== undefined) {
+    Object.assign(S.wave, { on: false, around, mood: around ? "" : S.wave.mood });
+    go("wave");
+  }
+  if (!S.wave.on) waveSession = Wave.session();
   waveBusy = true; draw();
   try {
     const { tracks, seeds } = await waveBatch(S.wave.on ? S.queue : []);
@@ -473,7 +517,7 @@ async function startWave() {
   } catch (e) { toast(String(e)); }
   waveBusy = false; draw();
 }
-const hasTaste = () => S.wave.start.length || S.favs.length || S.lists.some((l) => l.tracks.length)
+const hasTaste = () => S.wave.around || S.wave.start.length || S.favs.length || S.lists.some((l) => l.tracks.length)
   || Object.values(S.stats).some((s) => s.score > 0);
 /** Подбирает продолжение заново, не трогая то, что играет. */
 function rebuildWave() {
@@ -492,6 +536,7 @@ async function dislike(t, artist) {
   save();
   const playing = current(), hit = playing && (playing.id === t.id || (artist && Wave.artistKey(playing) === Wave.artistKey(t)));
   if (!S.wave.on) { if (hit && S.queue[S.index + 1]) engine.step(1); drawBar(); return; }
+  Wave.react(waveSession, t, "dislike");
   // Оценка уже учтена, второй раз как пропуск не считаем.
   if (hit) heard.broken = true;
   S.queue.length = S.index + 1;
@@ -624,7 +669,8 @@ function pageView(p) {
   const out = [el("div", { className: "hero" + (d.round ? " round" : "") },
     el("img", { src: d.thumb || "", alt: "" }), el("h1", { textContent: d.title || p.title }), el("p", { textContent: d.subtitle }),
     d.artists.length ? el("div", { className: "row" }, ...d.artists.map((a) => el("button", { className: "chip", textContent: a.name, onclick: () => openPage(a.id, a.name) }))) : null),
-    el("div", { className: "row" }, ...listButtons(d.tracks)), ...rows(d.tracks, {})];
+    el("div", { className: "row" }, ...listButtons(d.tracks),
+      d.round && d.tracks.length ? button("Волна", () => startWave({ name: d.title, tracks: d.tracks.slice(0, 6) })) : null), ...rows(d.tracks, {})];
   if (d.all) out.push(button("Все треки", () => openPage(d.all, d.title)));
   for (const s of d.sections) out.push(el("h2", { textContent: s.title }), el("div", { className: "tiles" }, ...s.cards.map(tile)));
   return out;
@@ -644,6 +690,7 @@ const MORE = {
   favs: ["Избранное", "heart", () => `Треков: ${S.favs.length}`],
   lists: ["Плейлисты", "list", () => `Плейлистов: ${S.lists.length}`],
   saved: ["Скачанное", "download", () => `Треков: ${S.saved.length}`],
+  eq: ["Эквалайзер", "eq", () => (S.eq.on ? PRESETS[S.eq.preset]?.[0] || "Свой" : "Выключен")],
   queue: ["Очередь", "queue", () => `Треков: ${S.queue.length}`],
   settings: ["Аккаунт", "user", () => (upd.found ? "Есть обновление" : S.loggedIn ? "Вход выполнен" : "Войти в YouTube")],
 };
@@ -658,7 +705,75 @@ function goBack() {
   else return false;
   return true;
 }
+const MOODS = [["", "Любое"], ["energy", "Бодрое"], ["calm", "Спокойное"], ["sad", "Грустное"], ["romance", "Романтика"],
+  ["party", "Вечеринка"], ["workout", "Тренировка"], ["focus", "Для работы"], ["sleep", "Для сна"]];
+const LANGS = [["", "Любой"], ["ru", "Русский"], ["other", "Зарубежное"]];
+/** Кнопка с выбором из списка; действует на волну сразу. */
+function waveChoice(field, title, options) {
+  const name = options.find(([v]) => v === S.wave[field])?.[1];
+  return el("button", { className: "chip" + (S.wave[field] ? " on" : ""), textContent: S.wave[field] ? name : `${title} ▾`, onclick: () =>
+    choose(title, options.map(([v, text]) => [(v === S.wave[field] ? "✓ " : "") + text, () => { S.wave[field] = v; save(); rebuildWave(); draw(); }])) });
+}
+
+// ---------- эквалайзер ----------
+const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const PRESETS = {
+  flat: ["Ровный", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], bass: ["Бас", [7, 6, 4.5, 2, 0, 0, 0, 0, 0, 0]],
+  treble: ["Высокие", [0, 0, 0, 0, 0, 0.5, 2, 4, 5, 6]], vocal: ["Голос", [-3, -2.5, -1, 1, 3, 4, 3.5, 2, 0, -1]],
+  rock: ["Рок", [4.5, 3.5, 2, 0, -1, -0.5, 1.5, 3, 4, 4]], hiphop: ["Хип-хоп", [6, 5, 2.5, 1.5, -1, -1, 1, 0.5, 2, 3]],
+  electro: ["Электроника", [5, 4.5, 1.5, 0, -1.5, 1, 0.5, 1.5, 4, 5]], acoustic: ["Акустика", [3, 2.5, 1.5, 0.5, 1, 1, 2, 2.5, 2.5, 1.5]],
+  quiet: ["Тихо ночью", [4, 3.5, 2, 0, 0, 1, 2, 2, 3, 3]],
+};
+const eqGains = () => (S.eq.on && S.eq.gains.some(Boolean) ? S.eq.gains : []);
+let eqTimer;
+function eqChanged() {
+  clearTimeout(eqTimer);
+  eqTimer = setTimeout(() => { engine.setSound(); save(); }, 60);
+}
+function eqBand(i) {
+  const label = BANDS[i] < 1000 ? BANDS[i] : BANDS[i] / 1000 + "к", value = el("i"), slot = el("span", { className: "slot" }, el("span"));
+  const b = el("div", { className: "band", tabIndex: 0 }, value, slot, el("b", { textContent: label }));
+  b.setAttribute("role", "slider"); b.setAttribute("aria-label", `${BANDS[i]} Гц`);
+  b.setAttribute("aria-valuemin", -12); b.setAttribute("aria-valuemax", 12);
+  const show = () => {
+    const g = S.eq.gains[i];
+    b.style.setProperty("--v", (g + 12) / 24);
+    value.textContent = g > 0 ? "+" + g : g < 0 ? "−" + -g : "0";
+    b.setAttribute("aria-valuenow", g);
+  };
+  const set = (g) => {
+    g = Math.max(-12, Math.min(12, Math.round(g * 2) / 2));
+    if (g === S.eq.gains[i]) return;
+    S.eq.gains = S.eq.gains.with ? S.eq.gains.with(i, g) : S.eq.gains.map((x, k) => (k === i ? g : x));
+    Object.assign(S.eq, { on: true, preset: "" });
+    show(); eqChanged();
+    // Экран не перерисовываем, чтобы не оборвать движение пальца.
+    $("#eq-on").checked = true;
+    document.querySelectorAll("#eq-presets .on").forEach((c) => c.classList.remove("on"));
+  };
+  const drag = (e) => { const r = slot.getBoundingClientRect(); set(12 - ((e.clientY - r.top) / r.height) * 24); };
+  slot.onpointerdown = (e) => { slot.setPointerCapture(e.pointerId); drag(e); };
+  slot.onpointermove = (e) => { if (slot.hasPointerCapture(e.pointerId)) drag(e); };
+  slot.ondblclick = () => set(0);
+  b.onkeydown = (e) => {
+    const d = { ArrowUp: 0.5, ArrowDown: -0.5 }[e.key];
+    if (d) { e.preventDefault(); e.stopPropagation(); set(S.eq.gains[i] + d); }
+  };
+  show();
+  return b;
+}
+
 const views = {
+  eq() {
+    return [el("h1", { textContent: "Эквалайзер" }),
+      el("label", { className: "row" }, el("input", { id: "eq-on", type: "checkbox", checked: S.eq.on, onchange: (e) => { S.eq.on = e.target.checked; eqChanged(); } }), "Включён"),
+      el("div", { className: "row", id: "eq-presets" }, ...Object.entries(PRESETS).map(([key, [textContent, gains]]) => el("button", {
+        className: "chip" + (S.eq.preset === key ? " on" : ""), textContent,
+        onclick: () => { S.eq = { on: true, preset: key, gains: [...gains] }; eqChanged(); draw(); },
+      }))),
+      el("div", { className: "bands" }, ...BANDS.map((_, i) => eqBand(i))),
+      el("p", { textContent: "Двигайте полосы вверх и вниз. Если усилить одни частоты, остальные станут чуть тише: так звук не хрипит." })];
+  },
   more() {
     return [el("h1", { textContent: "Прочее" }), el("div", { className: "lines" },
       ...Object.entries(MORE).map(([tab, [name, ic, note]]) => el("button", { className: "line", onclick: () => go(tab) },
@@ -669,14 +784,17 @@ const views = {
     const orb = el("div", { id: "wave", className: on && play.playing ? "live" : "" },
       el("button", { id: "wave-play", title: on ? "Играть или пауза" : "Включить волну", disabled: waveBusy, onclick: () => (on ? engine.toggle() : startWave()) },
         icon(on && play.playing ? "pause" : "play")),
-      el("h1", { textContent: "Моя волна" }),
+      el("h1", { textContent: S.wave.around ? S.wave.around.name : "Моя волна" }),
       el("p", { textContent: waveBusy ? "Подбираю музыку…"
         : on && waveSeeds.length ? "На основе: " + [...new Set(waveSeeds.map((t) => t.artist))].join(", ")
-        : hasTaste() ? "Бесконечная музыка по вашему вкусу" : "Выберите, с чего начать, дальше волна подстроится сама" }),
+        : S.wave.around ? "Волна по вашему выбору" : hasTaste() ? "Бесконечная музыка по вашему вкусу" : "Выберите, с чего начать, дальше волна подстроится сама" }),
       el("div", { className: "row" }, ...modes.map(([mode, textContent]) => el("button", {
         className: "chip" + (S.wave.mode === mode ? " on" : ""), textContent,
         onclick: () => { S.wave.mode = mode; save(); rebuildWave(); draw(); },
-      }))));
+      }))),
+      el("div", { className: "row tune" },
+        waveChoice("mood", "Настроение", MOODS), waveChoice("lang", "Язык", LANGS),
+        S.wave.around ? el("button", { className: "chip on", textContent: "Обычная волна", onclick: () => startWave(null) }) : null));
     // Продолжаем вращение с того же места, когда экран перерисован.
     orb.style.setProperty("--spin", `-${(performance.now() / 1000) % 126}s`);
     const out = [orb];
@@ -854,6 +972,7 @@ function newList(track) {
 }
 function toggleFav(t) {
   S.favs = isFav(t) ? S.favs.filter((f) => f.id !== t.id) : [t, ...S.favs];
+  if (isFav(t) && S.wave.on) Wave.react(waveSession, t, "like");
   if (isFav(t)) S.banned.tracks = S.banned.tracks.filter((b) => b.id !== t.id);
   save(); drawBar();
   if (S.tab === "favs") draw();
@@ -905,9 +1024,7 @@ function menu(t, i, { queue, list }) {
       try { await invoke("export", { id: t.id }); toast("Сохранено в «Музыка/Syren»"); } catch (e) { toast(String(e)); }
     }],
     ["Другая версия", () => pickVersion(t)],
-    ["Включить похожее", async () => {
-      try { const r = await invoke("radio", { id: t.id }); r.length ? playList(r, 0) : toast("Похожих треков нет"); } catch (e) { toast(String(e)); }
-    }],
+    ["Волна по этому треку", () => startWave({ name: t.title, tracks: [t] })],
     [isFav(t) ? "Убрать из избранного" : "В избранное", () => toggleFav(t)],
     [isBanned(t) ? "Вернуть в волну" : "Не нравится", () => {
       if (!isBanned(t)) return dislike(t);

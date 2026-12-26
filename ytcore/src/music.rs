@@ -1,6 +1,6 @@
 //! Поиск и «похожие треки» через YouTube Music.
 use crate::{browse::linked_artists, valid_video_id, Track, YtClient};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
 const ORIGIN: &str = "https://music.youtube.com";
@@ -37,8 +37,29 @@ impl YtClient {
 
     /// Радио по треку: сначала сам трек, затем похожие.
     pub async fn radio(&self, id: &str) -> Result<Vec<Track>> {
+        self.radio_of(id, "").await
+    }
+
+    /// Радио с уклоном: настроение или известность треков. Пустой `kind` — обычное.
+    pub async fn radio_of(&self, id: &str, kind: &str) -> Result<Vec<Track>> {
+        if !valid_video_id(id) {
+            bail!("неверный идентификатор трека");
+        }
+        let prefix = match kind {
+            "" => "RDAMVM",
+            "calm" => "RDATmXv",
+            "energy" => "RDATmYv",
+            "workout" => "RDATmZv",
+            "focus" => "RDATmav",
+            "sad" => "RDATmcv",
+            "romance" => "RDATmdv",
+            "party" => "RDATmev",
+            "sleep" => "RDATmfv",
+            "rare" => "RDATpXv",
+            _ => bail!("неизвестный вид радио"),
+        };
         let resp = self
-            .music("next", json!({ "videoId": id, "playlistId": format!("RDAMVM{id}"), "isAudioOnly": true }))
+            .music("next", json!({ "videoId": id, "playlistId": format!("{prefix}{id}"), "isAudioOnly": true }))
             .await?;
         let mut items = vec![];
         collect(&resp, "playlistPanelVideoRenderer", &mut items);
@@ -120,6 +141,7 @@ pub(crate) fn search_item(v: &Value) -> Option<Track> {
         thumb: thumb(&v["thumbnail"]),
         explicit: explicit(&v["badges"]),
         artists: linked_artists(col(1)),
+        ugc: false,
     })
 }
 
@@ -133,6 +155,8 @@ fn panel_item(v: &Value) -> Option<Track> {
         thumb: thumb(&v["thumbnail"]),
         explicit: explicit(&v["badges"]),
         artists: linked_artists(&v["longBylineText"]),
+        ugc: v["navigationEndpoint"]["watchEndpoint"]["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"]
+            == "MUSIC_VIDEO_TYPE_UGC",
     })
 }
 

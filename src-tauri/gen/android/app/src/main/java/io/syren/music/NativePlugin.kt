@@ -71,6 +71,7 @@ class ExportArgs {
 class SoundArgs {
   var fade: Int = 0
   var level: Boolean = true
+  var eq: List<Float> = listOf()
 }
 
 @InvokeArg
@@ -179,6 +180,7 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
     val a = invoke.parseArgs(SoundArgs::class.java)
     Crossfade.fadeMs = a.fade.coerceIn(0, 12) * 1000L
     Crossfade.level = a.level
+    Equalizer.gains = a.eq.map { it.coerceIn(-12f, 12f) }.toFloatArray()
     invoke.resolve()
   }
 

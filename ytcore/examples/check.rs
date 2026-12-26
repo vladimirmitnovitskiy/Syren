@@ -12,7 +12,10 @@ async fn main() -> anyhow::Result<()> {
         println!("поиск videos={videos}: {} шт.", r.len());
         r.iter().take(3).for_each(|t| println!("  {t:?}"));
     }
-    println!("радио: {} шт.", yt.radio("5NV6Rdv1a3I").await?.len());
+    for kind in ["", "sad", "energy", "rare"] {
+        let r = yt.radio_of("5NV6Rdv1a3I", kind).await?;
+        println!("радио «{kind}»: {} шт., самодельных {}, {:?}", r.len(), r.iter().filter(|t| t.ugc).count(), r.iter().skip(1).take(3).map(|t| &t.title).collect::<Vec<_>>());
+    }
     for _ in 0..2 {
         let t = Instant::now();
         println!("решатель: {:?} за {:?}", yt.selftest_solver().await, t.elapsed());

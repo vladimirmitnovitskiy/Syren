@@ -54,8 +54,8 @@ async fn search(app: State<'_, App>, query: String, videos: bool) -> Res<Vec<Tra
 }
 
 #[tauri::command]
-async fn radio(app: State<'_, App>, id: String) -> Res<Vec<Track>> {
-    app.yt.radio(&id).await.map_err(text)
+async fn radio(app: State<'_, App>, id: String, kind: Option<String>) -> Res<Vec<Track>> {
+    app.yt.radio_of(&id, kind.as_deref().unwrap_or_default()).await.map_err(text)
 }
 
 /// Заранее находит поток; заодно сообщает настоящую причину, если трек не играет.

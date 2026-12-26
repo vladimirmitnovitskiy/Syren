@@ -10,7 +10,8 @@
 
 ## Что умеет
 
-- **Моя волна** — бесконечная музыка по вашему вкусу. Дослушанное и избранное усиливают похожее, дизлайк убирает.
+- **Моя волна** — бесконечная музыка по вашему вкусу: с настроением, на выбранном языке, от любимого трека или исполнителя. Подстраивается на ходу под то, что вы дослушиваете и пропускаете.
+- **Эквалайзер** на 10 полос с готовыми наборами.
 - **Версии без цензуры** — вместо испорченного трека находит перезалив или старую загрузку. Можно выбрать версию вручную.
 - **Исполнители и альбомы**, поиск, похожие треки, плейлисты и очередь.
 - **Тексты песен** с подсветкой строки, из открытой базы [LRCLIB](https://lrclib.net).
@@ -88,6 +89,7 @@ Rust и [Tauri 2](https://tauri.app).
     cargo test -p ytcore -p ytsync -p updates
     gjs tests/wave.js && gjs tests/sync.js
     cargo build -p syren --features tauri/custom-protocol && tests/ui.sh
+    cd src-tauri/gen/android && ./gradlew :app:testUniversalDebugUnitTest -x :app:rustBuildUniversalDebug --no-configuration-cache
 
 Живой YouTube: `cargo run -p ytcore --example check`.
 
