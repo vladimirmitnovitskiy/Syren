@@ -479,13 +479,13 @@ async function radioFor(id, kind = "") {
 let waveSession = Wave.session();
 const waveBatch = (queue) =>
   Wave.build({ favs: S.favs, lists: S.lists, stats: S.stats, banned: S.banned, start: S.wave.start, mode: S.wave.mode,
-    mood: S.wave.mood, activity: S.wave.activity, lang: S.wave.lang, around: S.wave.around, session: waveSession, queue }, radioFor);
+    mood: S.wave.mood, activity: S.wave.activity, lang: S.wave.lang, around: S.wave.around, session: waveSession, queue }, radioFor, {}, (ids) => invoke("traits", { ids }));
 
 let extending = false, noMoreAfter = null;
 /** Продолжает очередь. `scrolled` — до конца списка долистали, ждать конца музыки не нужно. */
 async function extend(scrolled) {
   const last = S.queue.at(-1), wave = S.wave.on;
-  if (extending || !last || (scrolled ? noMoreAfter === last : S.index < S.queue.length - (wave ? 4 : 2))) return;
+  if (extending || !last || (scrolled ? noMoreAfter === last : S.index < S.queue.length - (wave ? 5 : 2))) return;
   if (!wave && (!S.radio || S.repeat !== "off")) return;
   extending = true;
   document.body.classList.add("extending");
@@ -540,7 +540,7 @@ async function startWave(around) {
     if (tracks.length) {
       waveSeeds = seeds; S.repeat = "off";
       playList(tracks, 0);
-      S.wave.on = true; save();
+      S.wave.on = true; save(); extend();
     } else toast(hasTaste() ? "Ничего нового не нашлось. Попробуйте другое настроение." : "Сначала выберите, с чего начать");
   } catch (e) { if (no !== waveNo) return; toast(String(e)); }
   waveBusy = false; draw();

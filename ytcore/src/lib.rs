@@ -8,6 +8,7 @@ mod player;
 mod reupload;
 mod server;
 mod solver;
+mod traits;
 mod uncensored;
 pub mod wave;
 
@@ -77,6 +78,8 @@ pub struct YtClient {
     /// Выбор пользователя; он важнее автоматического.
     chosen: std::sync::Mutex<HashMap<String, String>>,
     resolving: Mutex<()>,
+    /// Настроение песен и есть ли в них слова.
+    traits: std::sync::Mutex<traits::Known>,
     /// Треки, ссылки на которые сейчас ищутся.
     pending: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// До этого времени не ищем замены сами: YouTube просил подождать.
@@ -92,6 +95,7 @@ impl YtClient {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let audio = cache_dir.join("audio");
+        let traits = std::fs::read(cache_dir.join("traits.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Ok(Arc::new(Self {
             http: reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(15))
@@ -108,6 +112,7 @@ impl YtClient {
             swaps: std::sync::Mutex::new(swaps),
             chosen: Default::default(),
             resolving: Default::default(),
+            traits: std::sync::Mutex::new(traits),
             pending: Default::default(),
             quiet_until: AtomicU64::new(0),
         }))
@@ -129,8 +134,18 @@ impl YtClient {
     }
 
     async fn post_json(&self, req: reqwest::RequestBuilder) -> Result<Value> {
-        let resp = req.send().await.context("нет связи с YouTube")?;
-        let status = resp.status();
+        // YouTube случайно отклоняет примерно каждый десятый запрос, и второй раз он проходит.
+        // Если отказы не прекращаются, это уже настоящее ограничение: отступаем.
+        let mut pauses = [400, 1500].into_iter();
+        let (resp, status) = loop {
+            let again = req.try_clone();
+            let resp = again.context("запрос нельзя повторить")?.send().await.context("нет связи с YouTube")?;
+            let status = resp.status();
+            match pauses.next() {
+                Some(ms) if status == 403 => tokio::time::sleep(std::time::Duration::from_millis(ms)).await,
+                _ => break (resp, status),
+            }
+        };
         if matches!(status.as_u16(), 403 | 429) {
             self.quiet_until.store(now() + 15 * 60, Ordering::Relaxed);
             bail!("YouTube временно ограничил запросы с этого адреса. Подождите немного или смените сервер VPN");

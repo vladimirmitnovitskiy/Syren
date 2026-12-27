@@ -99,7 +99,11 @@ class PlaybackService : MediaLibraryService() {
 
   /** Музыка так и не нашлась: убираем уведомление. */
   private fun <T> orQuiet(f: ListenableFuture<T>): ListenableFuture<T> {
-    f.addListener({ if (runCatching { f.get() }.isFailure && !player.isPlaying) ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }, mainExecutor)
+    f.addListener({
+      val error = runCatching { f.get() }.exceptionOrNull()
+      if (error != null) android.util.Log.w("Syren", "не удалось начать", error)
+      if (error != null && !player.isPlaying) ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    }, mainExecutor)
     return f
   }
 
@@ -289,9 +293,10 @@ class PlaybackService : MediaLibraryService() {
       Core.pool.execute { try { Core.tell(this@PlaybackService, "heard", "track" to track, "kind" to kind, "at" to System.currentTimeMillis()) } catch (_: Exception) {} }
     }
 
-    private fun topUp() {
+    /** Продолжает волну. Не вышло — пробует ещё, потому что впереди может быть всего пара песен. */
+    private fun topUp(tries: Int = 3) {
       val key = wave ?: return
-      if (loading || player.mediaItemCount - player.currentMediaItemIndex > 3) return
+      if (loading || player.mediaItemCount - player.currentMediaItemIndex > 5) return
       loading = true
       val queue = JSONArray((0 until player.mediaItemCount).map { describe(player.getMediaItemAt(it)) })
       Futures.addCallback(work { Core.list(this@PlaybackService, "wave", "key" to key, "queue" to queue).map(::playable) },
@@ -300,7 +305,11 @@ class PlaybackService : MediaLibraryService() {
             loading = false
             if (wave == key) player.addMediaItems(more)
           }
-          override fun onFailure(t: Throwable) { loading = false }
+          override fun onFailure(t: Throwable) {
+            loading = false
+            android.util.Log.w("Syren", "волна не продолжилась", t)
+            if (tries > 1) android.os.Handler(mainLooper).postDelayed({ if (wave == key) topUp(tries - 1) }, 5_000)
+          }
         }, mainExecutor)
     }
   }

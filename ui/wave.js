@@ -121,12 +121,53 @@ const Wave = (() => {
   };
 
   /**
+   * Какие признаки песни подходят настроению: точно, отчасти и совсем нет.
+   * YouTube включает в «грустное» радио что угодно, поэтому каждую песню проверяем сами.
+   */
+  const FITS = {
+    sad: ["sad", "calm sleep", "party energy workout happy"],
+    calm: ["calm sleep", "sad romance focus", "party energy workout"],
+    energy: ["energy workout", "party", "sleep calm sad"],
+    happy: ["happy", "party", "sad sleep calm"],
+    romance: ["romance", "", "party workout energy"],
+    workout: ["workout energy", "", "sleep calm sad"],
+    party: ["party", "", "sleep calm sad"],
+    focus: ["focus", "calm", "party"],
+    sleep: ["sleep", "calm", "party energy workout"],
+    wake: ["happy", "calm party energy", "sad sleep"],
+    road: ["energy happy", "party workout", "sleep sad"],
+  };
+  // Песен проверяем понемногу: каждая проверка — запрос к YouTube.
+  const GOOD = 0.35, ROUNDS = 3, CHECK = 12, SOURCES = 8, FEW = 5;
+  /** Нужно ли проверять песни: выбрано настроение, занятие или музыка без слов. */
+  const picky = (p) => !!(FITS[p.mood] || FITS[p.activity] || p.lang === "none");
+  /** Насколько песня подходит выбранному: от 1 (точно) до −1 (нет), 0 — неизвестно. */
+  function fit(p, t, traits) {
+    const has = traits?.[t.id];
+    if (!has) return 0;
+    const any = (words) => words.split(" ").filter((w) => has.includes(w)).length;
+    let score = 1;
+    for (const key of [p.mood, p.activity]) {
+      if (!FITS[key]) continue;
+      const [yes, maybe, no] = FITS[key];
+      score = Math.min(score, (any(yes) ? 1 : any(maybe) ? 0.3 : 0) - 0.3 * any(no));
+    }
+    if (p.lang === "none") {
+      if (!has.includes("wordless")) return -1;
+      // У малоизвестных песен текста на YouTube может просто не быть, поэтому нужен второй признак.
+      // «Грустное», «романтика» и «вечеринка» бывают почти только у песен со словами.
+      const sung = any("sad romance party") && !["sad", "romance", "party"].some((m) => m === p.mood || m === p.activity);
+      if ((sung || !any("focus sleep")) && !/instrumental|инструментал/i.test(t.title)) return 0;
+    }
+    return Math.max(-1, score);
+  }
+
+  /**
    * p: { favs, lists, stats, banned: {tracks, artists}, start, queue, mode: "mix" | "known" | "new" | "popular",
    *      activity, mood, lang: "" | "ru" | "other" | "none", around: {name, tracks} | null, session }
-   * Решает, что спросить у YouTube. Ответы на `asks` по порядку передаются в `mix`.
+   * Решает, какие радио спросить у YouTube, отталкиваясь от треков `from`.
    */
-  function plan(p, { now = Date.now(), random = Math.random } = {}) {
-    const from = seeds(p, 3, now, random);
+  function plan(p, from) {
     const first = KINDS[p.activity] || [], second = KINDS[p.mood] || [];
     // Занятие и настроение вместе: чередуем, а первый трек спрашиваем про оба, чтобы найти общее.
     let wanted = [...new Set([first[0], second[0], first[1]].filter(Boolean))];
@@ -142,22 +183,79 @@ const Wave = (() => {
       from.forEach((t, i) => ask(t, wanted[i % wanted.length]));
       if (from.length && wanted.length > 1 && wanted[0]) ask(from[0], wanted[1]);
     }
-    return { seeds: from, asks };
+    return asks;
   }
 
-  /** Подбирает порцию волны. radio(id, kind) возвращает похожие треки. Результат: { tracks, seeds }. */
-  async function build(p, radio, opt = {}) {
-    const todo = plan(p, opt);
-    if (!todo.asks.length) return { tracks: [], seeds: [] };
-    const answers = await Promise.allSettled(todo.asks.map((a) => radio(a.id, a.kind)));
-    if (answers.every((a) => a.status === "rejected")) throw answers[0].reason;
-    return { tracks: mix(p, todo, answers.map((a) => a.value || null), opt), seeds: todo.seeds };
+  /**
+   * Один шаг подбора. Начинается с `{}`; пока в ответе есть `need`, вызывающий узнаёт
+   * `need.radio` (в `st.answers`, по порядку) или `need.traits` (добавить в `st.traits`) и зовёт снова.
+   */
+  function step(p, st, opt = {}) {
+    // Первую порцию под настроение делаем короче, чтобы музыка началась быстрее.
+    const size = opt.size || (picky(p) && !p.queue.length ? 3 : 10), { now = Date.now(), random = Math.random } = opt;
+    opt = { ...opt, size };
+    const ask = (from) => {
+      const asked = new Set(st.asks.map((a) => a.id + a.kind));
+      st.fresh = plan(p, from).filter((a) => !asked.has(a.id + a.kind));
+      st.asks.push(...st.fresh);
+      st.at = "radio"; st.batch = 0; st.need = { radio: st.fresh };
+      return st;
+    };
+    const check = (tracks, at) => { st.at = at; st.need = { traits: tracks.map((t) => t.id) }; return st; };
+    const done = () => { delete st.need; st.tracks = mix(p, st, opt); return st; };
+    if (!st.at) {
+      Object.assign(st, { asks: [], answers: [], traits: {}, round: 0 });
+      st.own = seeds(p, picky(p) ? SOURCES : 3, now, random);
+      if (!st.own.length) { st.seeds = []; st.tracks = []; return st; }
+      if (picky(p)) return check(st.own, "own");
+      return ask(st.seeds = st.own);
+    }
+    if (st.at === "own") {
+      // Отталкиваемся от своих песен, которые сами подходят; остальные — запасной вариант.
+      // О ком YouTube ничего не знает, тот может быть удалён: такие — в последнюю очередь.
+      const rated = st.own.map((t) => ({ t, f: st.traits[t.id] ? fit(p, t, st.traits) : -2 }));
+      const good = rated.filter((e) => e.f >= GOOD), rest = rated.filter((e) => e.f < GOOD).sort((a, b) => b.f - a.f);
+      st.good = good.map((e) => e.t);
+      st.own = [...good, ...rest].map((e) => e.t);
+      return ask(st.seeds = st.own.slice(0, 3));
+    }
+    if (!picky(p)) return done();
+    if (st.at === "radio") st.round++;
+    const tracks = st.at === "check" ? mix(p, st, { ...opt, sure: true }) : [];
+    if (tracks.length < size && st.batch < 2) {
+      st.batch++;
+      st.seen = st.seen || {};
+      const list = mix(p, st, { ...opt, size: CHECK, checking: true });
+      list.forEach((t) => (st.seen[t.id] = 1));
+      if (list.length) return check(list, "check");
+    }
+    if (tracks.length < size && st.round < ROUNDS) {
+      // Мало подходящего: ищем дальше от того, что уже подошло.
+      const used = new Set(st.asks.map((a) => a.id)), next = [...tracks, ...st.own].filter((t) => !used.has(t.id)).slice(0, 3);
+      if (next.length && ask(next).fresh.length) return st;
+    }
+    return done();
   }
 
-  /** Выбирает лучшее из ответов YouTube. */
-  function mix(p, todo, answers, { size = 10, now = Date.now(), random = Math.random } = {}) {
-    const ses = p.session || session();
-    const lists = todo.asks.map((a, i) => ({ seed: a.id, hint: a.hint, tracks: answers[i] })).filter((l) => l.tracks);
+  /** Подбирает порцию волны. radio(id, kind) возвращает похожие треки, traits(ids) — признаки песен. Результат: { tracks, seeds }. */
+  async function build(p, radio, opt = {}, traits = async () => ({})) {
+    const st = step(p, {}, opt);
+    while (st.need) {
+      if (st.need.radio) {
+        const answers = await Promise.allSettled(st.need.radio.map((a) => radio(a.id, a.kind)));
+        st.answers.push(...answers.map((a) => a.value || null));
+        if (st.answers.every((a) => !a)) throw answers[0].reason;
+      } else Object.assign(st.traits, await traits(st.need.traits));
+      step(p, st, opt);
+    }
+    return { tracks: st.tracks, seeds: st.seeds };
+  }
+
+  /** Выбирает лучшее из ответов YouTube. `checking` — отбор на проверку, `sure` — только точно подходящее. */
+  function mix(p, st, { size = 10, now = Date.now(), random = Math.random, checking = false, sure = false } = {}) {
+    // Если узнать признаки не вышло совсем, верим радио на слово.
+    const ses = p.session || session(), strict = picky(p), blind = strict && !Object.keys(st.traits).length;
+    const lists = st.asks.map((a, i) => ({ seed: a.id, hint: a.hint, tracks: st.answers[i] })).filter((l) => l.tracks);
     const liking = affinity(p, now), blocked = blocker(p.banned), right = speaks(p.lang);
     const recent = new Set(p.queue.slice(-120).map(songKey));
     const pause = (p.mode === "known" ? 3 : 24) * HOUR;
@@ -177,21 +275,31 @@ const Wave = (() => {
       if (blocked(t) || !right(t) || recent.has(key) || (s && now - s.last < pause) || t.duration > MAX_SECONDS) return;
       if (!known && (t.ugc || JUNK.test(t.title))) return;
       if (p.mode === "new" && known) return;
+      const f = strict ? fit(p, t, st.traits) : 0, unknown = strict && !st.traits[t.id];
+      // Проверенное и неподходящее не берём никогда, сомнительное — только если больше нечего.
+      if (strict && (checking ? !unknown || st.seen?.[t.id] : (!unknown && f <= 0) || (sure && f < GOOD) || (unknown && p.lang === "none" && !blind))) return;
+      score += f;
       score += random() * 0.6 + (s ? Math.min(0, s.score) * 0.5 : 0) - 0.35 * (tired.get(artist) || 0);
       if (p.mode === "new") score += like > 0 ? -1 : like * 0.3;
       else score += like * (p.mode === "known" ? 0.4 : 0.15);
-      pool.set(key, { t, score, seed, familiar: known || like > 0.5 });
+      pool.set(key, { t, score, seed, familiar: known || like > 0.5, weak: strict && f < GOOD });
     };
     for (const l of lists) {
       const trust = ses.trust.get(l.seed) ?? 1;
       l.tracks.forEach((t, i) => offer(t, (1 - (0.5 * i) / l.tracks.length) * Math.min(1.3, 0.5 + trust / 2), l.seed, l.hint));
     }
-    // Настроение своих треков неизвестно, поэтому при выбранном настроении сами их не добавляем.
+    // Из своих под настроение годятся только проверенные.
+    if (strict && p.mode !== "new" && p.mode !== "popular") for (const t of st.good || []) offer(t, 0.8);
     if ((p.mode === "mix" || p.mode === "known") && !p.mood && !p.activity && p.lang !== "none" && !p.around) {
       for (const t of mine.values()) if (p.mode === "known" || random() < 0.15) offer(t, p.mode === "known" ? 1 : 0.6);
     }
 
-    const left = [...pool.values()].sort((a, b) => b.score - a.score);
+    let left = [...pool.values()].sort((a, b) => b.score - a.score);
+    if (strict && !checking) {
+      // Лучше порция поменьше, чем с чужим настроением.
+      const good = left.filter((e) => !e.weak);
+      left = [...good, ...left.filter((e) => e.weak).slice(0, blind ? Infinity : Math.max(0, FEW - good.length))];
+    }
     const tracks = [], count = new Map(), limit = p.mode === "known" || p.around ? 3 : 2;
     // В «Разном» знакомого не больше 60 %: иначе волна замыкается на одном и том же.
     let familiar = p.mode === "mix" && !p.around ? Math.ceil(size * 0.6) : size;
@@ -214,5 +322,5 @@ const Wave = (() => {
     return tracks;
   }
 
-  return { learn, build, plan, mix, affinity, artistKey, songKey, session, react };
+  return { learn, build, step, fit, affinity, artistKey, songKey, session, react };
 })();

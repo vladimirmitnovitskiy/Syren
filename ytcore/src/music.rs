@@ -47,19 +47,13 @@ impl YtClient {
         }
         let prefix = match kind {
             "" => "RDAMVM",
-            "calm" => "RDATmXv",
-            "energy" => "RDATmYv",
-            "workout" => "RDATmZv",
-            "focus" => "RDATmav",
-            "sad" => "RDATmcv",
-            "romance" => "RDATmdv",
-            "party" => "RDATmev",
-            "sleep" => "RDATmfv",
-            "happy" => "RDATmbv",
-            "instrumental" => "RDATnXv",
+            "instrumental" => crate::traits::INSTRUMENTAL,
             "popular" => "RDATpYv",
             "rare" => "RDATpXv",
-            _ => bail!("неизвестный вид радио"),
+            _ => match crate::traits::MOODS.iter().find(|m| m.0 == kind) {
+                Some(m) => m.1,
+                None => bail!("неизвестный вид радио"),
+            },
         };
         let resp = self
             .music("next", json!({ "videoId": id, "playlistId": format!("{prefix}{id}"), "isAudioOnly": true }))

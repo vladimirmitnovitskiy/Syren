@@ -102,6 +102,12 @@ async fn search_artists(app: State<'_, App>, query: String) -> Res<Vec<Card>> {
     app.yt.search_artists(&query).await.map_err(text)
 }
 
+/// Настроение песен и есть ли в них слова.
+#[tauri::command]
+async fn traits(app: State<'_, App>, ids: Vec<String>) -> Res<std::collections::HashMap<String, Vec<String>>> {
+    Ok(app.yt.traits(&ids).await)
+}
+
 /// Сколько места занимают прослушанные песни.
 #[tauri::command]
 fn cache_info(app: State<'_, App>) -> CacheInfo {
@@ -280,7 +286,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             init, search, radio, prepare, set_uncensored, versions, choose_version, replaced, browse, loudness, lyrics,
-            search_artists, browse_more, search_playlists, cache_info, set_cache, clear_cache, download, downloads, remove_download, export, drive_connect, drive_cancel,
+            search_artists, browse_more, search_playlists, traits, cache_info, set_cache, clear_cache, download, downloads, remove_download, export, drive_connect, drive_cancel,
             drive_disconnect, drive_pull, drive_push, drive_connected, check_update,
             install_update, save_library, login, logout, native
         ])
